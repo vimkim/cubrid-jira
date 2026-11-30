@@ -57,6 +57,7 @@ For each ticket with linked PRs, collect live evidence:
    ```
 
    Do not treat aggregate `reviewDecision`, `mergeStateStatus`, or comment text as approval.
+   Only enlisted members of the GitHub `CUBRID/dev2` team gate the review. The checker lists other enlisted reviewers, such as another team's lead, with `[optional: not in CUBRID/dev2]`. Their silence or pending request does not block, but an explicit `CHANGES_REQUESTED` from them does. This copy matches `cubrid-common/scripts/cubrid-pr-approval-check` in `vimkim/my-cubrid-skills`. Update both together.
 2. **Linked TC PRs**: For open `CUBRID/cubrid` PRs whose engine check passes, run `pr-final-merge-handoff plan --pr "$PR_NUMBER" --json` when available. Check that every changed `tc/pr-<N>` PR (`files_changed > 0`) is non-draft and passes approval.
 3. **CI checks**: Run `gh pr checks "$PR_NUMBER" --repo "$REPO"`. Use `cubrid-ci status "$PR_NUMBER"` when available and you need detailed `gha-ci` run freshness.
 4. **EPIC sub-tasks**: For `Development Subject` or parent tickets, count open sub-tasks:

@@ -14,6 +14,7 @@ REPOSITORIES = (
     "cubrid/cubrid-testcases-private-ex",
 )
 STALE_APPROVAL = "APPROVED (not at current head)"
+REQUIRED_TEAM = "dev2"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -79,6 +80,23 @@ def enlisted_reviewers(events, pending, author, exclude=()):
     }
 
 
+def team_members(slug):
+    return {user["login"].lower() for user in github(f"orgs/CUBRID/teams/{quote(slug, safe='')}/members", paginated=True)}
+
+
+def optional_reason(login, review, roster, team):
+    """Return why an enlisted reviewer outside the required team does not gate the merge, or None.
+
+    A reviewer outside the team never blocks by silence, a comment, or a pending request, but an
+    explicit CHANGES_REQUESTED still blocks (it can be waived by name like any blocked reviewer).
+    """
+    if roster is None or login in roster:
+        return None
+    if review is not None and review["state"] == "CHANGES_REQUESTED":
+        return None
+    return f"[optional: not in CUBRID/{team}]"
+
+
 def latest_reviews(reviews):
     latest = {}
     for review in reviews:
@@ -114,6 +132,18 @@ def main():
     parser.add_argument("--repo", required=True, type=str.lower, choices=REPOSITORIES)
     parser.add_argument("--pr", required=True, type=int)
     parser.add_argument("--head", type=str.lower, help="require approvals at this 40-hex head SHA")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--required-team",
+        default=REQUIRED_TEAM,
+        metavar="SLUG",
+        help=f"only enlisted members of CUBRID/SLUG must approve (default: {REQUIRED_TEAM}); others are optional",
+    )
+    scope.add_argument(
+        "--all-reviewers",
+        action="store_true",
+        help="require every enlisted reviewer to approve, whatever their team",
+    )
     parser.add_argument(
         "--exclude",
         action="append",
@@ -140,16 +170,25 @@ def main():
         events = github(f"repos/{repo}/issues/{args.pr}/events", paginated=True)
         pending = github(f"{pull}/requested_reviewers")
         reviewers = enlisted_reviewers(events, pending, author, args.exclude)
-        verdicts = [
-            (name, *approval_status(reviews.get(login), requested_at, is_pending, args.head))
-            for login, (name, requested_at, is_pending) in sorted(reviewers.items())
-        ]
+        team = None if args.all_reviewers else args.required_team.lower()
+        roster = team_members(team) if team and reviewers else None
+        verdicts = []
+        optional = []
+        for login, (name, requested_at, is_pending) in sorted(reviewers.items()):
+            approved, status = approval_status(reviews.get(login), requested_at, is_pending, args.head)
+            reason = optional_reason(login, reviews.get(login), roster, team)
+            if reason:
+                optional.append((name, f"{status} {reason}"))
+            else:
+                verdicts.append((name, approved, status))
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"{repo}#{args.pr} ERROR: {error}", file=sys.stderr)
         return 2
 
     print(f"{repo}#{args.pr}")
     for name, _, status in verdicts:
+        print(f"{name} {status}")
+    for name, status in optional:
         print(f"{name} {status}")
     if not verdicts:
         print("No enlisted reviewers")
