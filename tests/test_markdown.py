@@ -31,7 +31,7 @@ def test_markdown_to_jira_body_sanitizes_and_postprocesses(monkeypatch):
     )
 
     assert captured == {
-        "cmd": ["pandoc", "--from", "markdown", "--to", "jira"],
+        "cmd": ["pandoc", "--from", "markdown-smart", "--to", "jira"],
         "input": "소개`code`의 값\n\n# Title\n\n- item\n",
         "capture_output": True,
         "text": True,
@@ -433,6 +433,34 @@ def test_protect_user_mentions_token_avoids_existing_text_case_insensitively():
     ],
 )
 def test_markdown_to_jira_body_preserves_user_mentions(body, expected):
+    assert markdown.markdown_to_jira_body(body) == expected
+
+
+@pytest.mark.skipif(not PANDOC_HAS_JIRA, reason="pandoc lacks Jira formats")
+def test_markdown_to_jira_body_keeps_double_hyphen_flags_literal():
+    """Smart punctuation must not turn a CLI flag's ``--`` into an en dash."""
+    jira = markdown.markdown_to_jira_body(
+        "[~dhkim] run cub_commdb --shutdown-reviving-server, "
+        "then `cub_commdb --shutdown-reviving-server`.\n"
+    )
+
+    assert jira == (
+        "[~dhkim] run cub_commdb \\-\\-shutdown-reviving-server, "
+        "then {{cub_commdb \\-\\-shutdown-reviving-server}}.\n"
+    )
+    assert "\u2013" not in jira and "\u2014" not in jira
+
+
+@pytest.mark.skipif(not PANDOC_HAS_JIRA, reason="pandoc lacks Jira formats")
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("a---b\n", "a\\-\\-\\-b\n"),
+        ("wait...\n", "wait...\n"),
+        ("it's \"quoted\"\n", "it's \"quoted\"\n"),
+    ],
+)
+def test_markdown_to_jira_body_keeps_punctuation_literal(body, expected):
     assert markdown.markdown_to_jira_body(body) == expected
 
 

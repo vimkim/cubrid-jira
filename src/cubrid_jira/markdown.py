@@ -424,11 +424,18 @@ def normalize_jira_code_languages(text: str) -> str:
     return "".join(result)
 
 
+# Pandoc's Markdown reader enables ``smart`` by default, which turns ``--``
+# into an en dash, ``---`` into an em dash, ``...`` into an ellipsis, and
+# straight quotes into curly ones. Issue text quotes CLI flags and commands
+# (``cub_commdb --shutdown-reviving-server``), so keep punctuation literal.
+MARKDOWN_READER = "markdown-smart"
+
+
 def md_to_jira(md_text: str) -> str:
     """Convert Markdown to Jira wiki markup via pandoc."""
     try:
         result = subprocess.run(
-            ["pandoc", "--from", "markdown", "--to", "jira"],
+            ["pandoc", "--from", MARKDOWN_READER, "--to", "jira"],
             input=md_text,
             capture_output=True,
             text=True,

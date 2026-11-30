@@ -439,6 +439,10 @@ The conversion handles these cases:
   text. A mention inside a code span or fenced code block stays literal, and
   `[~x](url)`, `[~x][ref]`, and `\[~x]` are not mentions. `[~x]: text` is a
   mention, not a link reference definition.
+- **Literal punctuation.** Pandoc's smart punctuation is off, so `--`, `---`,
+  `...`, and straight quotes are sent as written. A command such as
+  `cub_commdb --shutdown-reviving-server` keeps its `--` outside a code span
+  too; it is not turned into an en dash.
 - **Code fence labels.** The CLI maps fence labels to the formatter names that
   `jira.cubrid.org` supports. `text`, `plaintext`, and any unknown label become
   `none`, so the issue does not show an unsupported-formatter error.

@@ -18,6 +18,7 @@ import markup_cases as mc
 import render_snapshot as rs
 from conftest import PANDOC_HAS_JIRA, PANDOC_VERSION
 from cubrid_jira.cli import _convert_jira_body
+from cubrid_jira.markdown import MARKDOWN_READER
 from cubrid_jira.spacing import find_markup_contacts
 
 SNAPSHOT = rs.load_snapshot()
@@ -121,7 +122,7 @@ def test_markdown_specs_mean_what_they_say():
     """Pandoc reads each Markdown source as the spec's chain (guards the harness)."""
     specs = [c for c in mc.all_cases() if c.input_format == "markdown"]
     html = subprocess.run(
-        ["pandoc", "--from", "markdown", "--to", "html"],
+        ["pandoc", "--from", MARKDOWN_READER, "--to", "html"],
         input="\n\n".join(c.source for c in specs),
         capture_output=True,
         text=True,
