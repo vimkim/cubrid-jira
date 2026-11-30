@@ -706,9 +706,9 @@ def format_issue_markdown(data: dict, *, server: str = DEFAULT_SERVER) -> str:
     if fix_versions:
         lines.append(f"| Fix Version | {', '.join(fix_versions)} |")
 
-    target_versions = [v["name"] for v in fields.get("customfield_210441", []) or []]
-    if target_versions:
-        lines.append(f"| Target Version | {', '.join(target_versions)} |")
+    planned_versions = [v["name"] for v in fields.get("customfield_210441", []) or []]
+    if planned_versions:
+        lines.append(f"| Planned Version | {', '.join(planned_versions)} |")
 
     created = (fields.get("created") or "")[:10]
     updated = (fields.get("updated") or "")[:10]

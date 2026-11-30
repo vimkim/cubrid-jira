@@ -88,6 +88,22 @@ ALLOWED_LINK_TYPES = ("Blocks", "Cloners", "Duplicate", "Relates")
 AFFECTS_VERSION_REQUIRED_PROJECTS = frozenset({"CBRD", "APIS", "TOOLS"})
 AFFECTS_VERSION_REQUIRED_TYPE = "correct error"
 AFFECTS_VERSION_ALIASES = {"11.5": "guava"}
+# Company rule: Planned Version(s) is managed exclusively by triage
+# (cubrid todo / hornetmj); developers set Affects Version/s instead.
+PLANNED_VERSION_FIELD_ID = "customfield_210441"
+PLANNED_VERSION_FIELD_NAMES = frozenset({
+    "planned version",
+    "planned version(s)",
+    "planned versions",
+    "target version",
+    "target version(s)",
+})
+PLANNED_VERSION_POLICY_ERROR = (
+    "Planned Version(s) (customfield_210441) is reserved for triage "
+    "(cubrid todo / hornetmj) and must not be set or modified by developers. "
+    "Use --affects-version for Affects Version/s instead "
+    "(or --fix-version when resolving via Check in fix)."
+)
 # A workflow validator (not the screen's `required` flag, which is false)
 # rejects this transition with HTTP 400 when the issue has no Fix Version/s.
 FIX_VERSION_REQUIRED_TRANSITIONS = frozenset({"check in fix"})
@@ -549,6 +565,8 @@ def _resolve_custom_fields(args, client: JiraClient) -> dict[str, object]:
     parsed: list[tuple[str, object]] = []
     for s in specs:
         name, raw_value = parse_field_spec(s)
+        if name == PLANNED_VERSION_FIELD_ID or name.strip().casefold() in PLANNED_VERSION_FIELD_NAMES:
+            raise FieldSpecError(PLANNED_VERSION_POLICY_ERROR)
         parsed.append((name, decode_field_value(raw_value)))
 
     # Fast path: every spec is a raw customfield id; skip the network entirely.
@@ -593,6 +611,8 @@ def _resolve_custom_fields(args, client: JiraClient) -> dict[str, object]:
                 "or pass the explicit id (e.g. --field customfield_12345=...)."
             )
         out[fid] = value
+    if PLANNED_VERSION_FIELD_ID in out:
+        raise FieldSpecError(PLANNED_VERSION_POLICY_ERROR)
     return out
 
 

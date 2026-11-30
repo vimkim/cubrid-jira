@@ -61,10 +61,13 @@ After `/cubrid-pr-merge`, `pr-final-merge-handoff cleanup --pr PR --jira-resolve
 
 Every transition is a live JIRA write. Show the dry-run and send it (`--yes` or `--apply`) only when the user asks for it or approves it in this session.
 
-## Affects Version/s rule (`Correct Error` in `CBRD`, `APIS`, `TOOLS`)
+## Affects Version/s and Planned Version(s) rules
 
 `CBRD`, `APIS`, and `TOOLS` require `Affects Version/s` (`versions`) when creating a `Correct Error` issue or triaging it (`Open` -> `Confirmed`). Other issue types (`Improve Function/Performance`, `Refactoring`, `Task`, `Sub-task`, etc.) do not require it.
 
+- **Never set, change, or clear `Planned Version(s)` (`customfield_210441`)** during issue creation, updates, or transitions. Per company policy, only triage (`cubrid todo` or team lead `hornetmj`) has permission to touch `Planned Version(s)`.
+- Developers set only `Affects Version/s` (`versions` via `--affects-version`), plus `Fix Version/s` (`fixVersions` via `--fix-version`) when resolving via `Check in fix`.
+- `cubrid-jira create` and `cubrid-jira update` enforce this by rejecting `customfield_210441` / `Planned Version(s)` in both dry-run and live (`--yes`) modes.
 - For defects found on the `11.5` development branch (`develop`), pass `--affects-version guava` (`cubrid-jira` also normalizes `11.5` to `guava` on `create`, `update`, and `transition`).
 - `cubrid-jira create` enforces this in dry-run mode for `CBRD`, `APIS`, and `TOOLS` when `--type "Correct Error"`.
 - During triage transitions whose screen exposes `versions`, pass `--affects-version VERSION` to `cubrid-jira transition` (or update it with `cubrid-jira update KEY --affects-version VERSION`).

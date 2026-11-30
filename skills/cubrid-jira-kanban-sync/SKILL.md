@@ -32,7 +32,7 @@ Run:
 cubrid-jira-kanban --output json
 ```
 
-Record each active ticket key, current status, issue type, `Target Version`, `Fix Version/s`, and summary. Keep `Closed` and `Resolved` tickets excluded.
+Record each active ticket key, current status, issue type, `Planned Version` (read-only metadata; never modify `Planned Version(s)` / `customfield_210441`), `Fix Version/s`, and summary. Keep `Closed` and `Resolved` tickets excluded.
 
 ## 3. Map linked GitHub PRs
 
@@ -100,7 +100,7 @@ cubrid-jira transition "$KEY" --output json
 cubrid-jira transition "$KEY" --to "$TRANSITION_NAME" --output json
 ```
 
-Pass `--resolution Fixed` for `Check in fix`. When resolving an issue via `Check in fix` (`--resolution Fixed`), check whether `fixVersions` is already set. If `fixVersions` is empty and JIRA requires `Fix Version/s` on `Check in fix`, include setting `Fix Version/s` to match `Target Version` (such as `guava` for `develop`) in the preview:
+Pass `--resolution Fixed` for `Check in fix`. When resolving an issue via `Check in fix` (`--resolution Fixed`), check whether `fixVersions` is already set. If `fixVersions` is empty and JIRA requires `Fix Version/s` on `Check in fix`, include setting `Fix Version/s` to match the issue's triage `Planned Version` or target branch (such as `guava` for `develop`), without modifying `Planned Version(s)`, in the preview:
 
 ```bash
 cubrid-jira update "$KEY" --field 'Fix Version/s=[{"name":"guava"}]' --output json

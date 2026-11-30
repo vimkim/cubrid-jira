@@ -383,6 +383,9 @@ cubrid-jira create --project CBRD --type Task --summary "Measure vacuum lag" \
   value is sent as a plain string, which suits text fields.
 - If two custom fields share a display name, the CLI exits with an error.
   Pass the field id instead.
+- `Planned Version(s)` (`customfield_210441`) is blocked by `create` and `update`
+  per company policy (reserved for triage: `cubrid todo` / `hornetmj`). Use
+  `--affects-version` for `Affects Version/s` (or `--fix-version` on `Check in fix`).
 
 To find the allowed options of a select field, read the create metadata:
 
