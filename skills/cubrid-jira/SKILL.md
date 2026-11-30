@@ -57,7 +57,7 @@ To set it on its own, run `cubrid-jira update TICKET_ID --fix-version guava`. Th
 
 `Resolve without fix` and `Ask Reconfirmation` record the issue as unfixed or send it back to the reporter, so they fit only an issue whose fix did not land. An issue already `Resolved` or `Closed` needs no transition. For any other status, such as `Open`, report the status and the listed transitions to the user.
 
-After `/cubrid-pr-merge`, `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed` previews this whole walk for the PR's tickets; `--apply` runs it. It does not pass `--fix-version`, so when its preview reports `requires Fix Version/s` at `Check in fix`, run `cubrid-jira update TICKET_ID --fix-version VERSION` first (a live write that needs the same approval), then preview again. Elsewhere, such as a TC-only change whose carrier engine PR closed unmerged, run each step with `cubrid-jira transition TICKET_ID --to NAME`.
+After `/cubrid-pr-merge`, `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed` previews this whole walk for the PR's tickets; `--apply` runs it. For tickets without `Fix Version/s`, it derives `guava` when the PR targets `develop` and accepts `--fix-version VERSION` for other base branches (failing closed before any transition if neither applies; existing `Fix Version/s` values are left untouched). Elsewhere, such as a TC-only change whose carrier engine PR closed unmerged, run each step with `cubrid-jira transition TICKET_ID --to NAME`.
 
 Every transition is a live JIRA write. Show the dry-run and send it (`--yes` or `--apply`) only when the user asks for it or approves it in this session.
 
