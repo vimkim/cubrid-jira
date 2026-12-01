@@ -173,7 +173,11 @@ cubrid-jira-kanban --server http://jira.cubrid.com
 Groups appear in this order: `Open`, `Reopened`, `Confirmed`, `Develop`,
 `Test`, `Handover`, then other statuses alphabetically. Within a group, the
 most recently updated ticket comes first. Below 100 terminal columns the text
-view hides the type column. If a page request fails, a ticket repeats, the
+view hides the type column; below 120 terminal columns it hides the `Affects`
+column. In text and Markdown views, full maintained `Affects Version/s` suffix
+chains (`10.2..guava`, `11.0..guava`, `11.2..guava`, `11.3..guava`, `11.4, guava`)
+compact to `<start>+` (for example `10.2+`); JSON output preserves the raw
+JIRA `versions` list. If a page request fails, a ticket repeats, the
 total changes, or a page comes back empty too early, the command exits nonzero
 and prints no partial board.
 
@@ -206,7 +210,7 @@ cubrid-jira create         --project KEY --type TYPE --summary TEXT
                            [--parent KEY] [--description-file PATH]
                            [--priority NAME] [--assignee USER]
                            [--label L ...] [--component C ...]
-                           [--affects-version VER ...]
+                           [--affects-version VER ...] [--affects-later-versions]
                            [--link-relates KEY] [--link-blocks KEY]
                            [--field FIELD=VALUE ...] [--from {markdown,jira}]
 cubrid-jira comment        ISSUE --body-file PATH [--from {markdown,jira}]
@@ -214,11 +218,14 @@ cubrid-jira comment-update ISSUE --id COMMENT-ID --body-file PATH [--from {markd
 cubrid-jira comment-delete ISSUE --id COMMENT-ID
 cubrid-jira link           ISSUE --type {Blocks,Cloners,Duplicate,Relates} --to KEY
 cubrid-jira transition     ISSUE [--to NAME] [--resolution NAME]
-                           [--affects-version VER ...] [--fix-version VER ...]
+                           [--affects-version VER ...] [--affects-later-versions]
+                           [--fix-version VER ...]
 cubrid-jira assign         ISSUE --to USER
 cubrid-jira update         ISSUE [--summary TEXT] [--description-file PATH]
                            [--priority NAME] [--label L ...] [--component C ...]
-                           [--affects-version VER ...] [--fix-version VER ...]
+                           [--affects-version VER ...]
+                           [--affects-later-versions | --no-affects-later-versions]
+                           [--fix-version VER ...]
                            [--field FIELD=VALUE ...] [--from {markdown,jira}]
 ```
 
@@ -232,15 +239,25 @@ cubrid-jira create --project CBRD --type Bug --summary "csql crashes on an empty
   --description-file bug.md --priority Major --link-relates CBRD-XXXXX
 cubrid-jira create --project CBRD --type "Correct Error" --summary "fix crash" \
   --affects-version guava
+cubrid-jira create --project CBRD --type "Correct Error" --summary "shared bug since 10.2" \
+  --affects-version 10.2 --affects-later-versions
 ```
 
 - `--type Sub-task` requires `--parent KEY`. The CLI rejects a missing or
   malformed parent key before sending anything. If a `--field` also resolves
   to `parent`, its value must match `--parent`.
-- `--type "Correct Error"` in `CBRD`, `APIS`, or `TOOLS` requires
-  `--affects-version VERSION` (or `Affects Version/s` via `--field`), even in
-  dry-run mode. Pass `--affects-version guava` for `11.5` development defects
+- `--type "Correct Error"` in `CBRD` requires `--affects-version VERSION` (or
+  `Affects Version/s` via `--field`), even in dry-run mode. `APIS` and `TOOLS`
+  are exempt. Pass `--affects-version guava` for `11.5` development defects
   (`11.5` automatically normalizes to `guava`).
+- `--affects-later-versions` sets `Affects Later Versions` (`customfield_214134`)
+  to `Yes` (`CBRD` only). Pass a starting major version from `10.2`, `11.0`,
+  `11.2`, `11.3`, or `11.4` (use `10.2` for issues originating before `10.2`);
+  JIRA automatically appends all later maintained versions up to `guava` on
+  save (`10.1` and `11.1` are excluded). Leave it unset for `guava`-only
+  defects and specific patch/backport regressions. The CLI rejects
+  `--affects-later-versions` on non-`CBRD` projects or without a valid starting
+  major version in dry-run mode too.
 - `--priority` is set by a second request. The `CBRD` create screen rejects
   `priority` with HTTP 400, so the CLI sends the POST without it and then a
   `PUT /rest/api/2/issue/<key>` that sets only the priority. The dry run shows
@@ -291,6 +308,7 @@ cubrid-jira transition CBRD-XXXXX
 cubrid-jira transition CBRD-XXXXX --to "In Progress"
 cubrid-jira transition CBRD-XXXXX --to "Bug Invalid" --resolution "Not a bug"
 cubrid-jira transition CBRD-XXXXX --to "Confirmed" --affects-version guava
+cubrid-jira transition CBRD-XXXXX --to "Confirmed" --affects-version 11.3 --affects-later-versions
 cubrid-jira transition CBRD-XXXXX --to "Check in fix" --resolution Fixed \
   --fix-version guava
 ```
@@ -307,9 +325,10 @@ matches the name against the allowed values without regard to case and sends
 it by id.
 
 Triage transitions (such as `Open` -> `Confirmed` on `Correct Error` issues in
-`CBRD`, `APIS`, and `TOOLS`) carry `Affects Version/s` (`versions`). Pass
-`--affects-version VERSION` (repeated if needed) when setting it on the
-transition screen (`11.5` normalizes to `guava`).
+`CBRD`) carry `Affects Version/s` (`versions`) and `Affects Later Versions`
+(`customfield_214134`). Pass `--affects-version VERSION` (repeated if needed)
+and, when all maintained versions from a starting major version through `guava`
+are affected, `--affects-later-versions` (`11.5` normalizes to `guava`).
 
 `Check in fix` needs `Fix Version/s` (`fixVersions`). A workflow validator
 enforces it, so the screen marks the field optional and JIRA rejects the
@@ -345,18 +364,28 @@ cubrid-jira assign CBRD-XXXXX --to ""
 
 `update` edits fields of an existing issue. Give at least one of `--summary`,
 `--description-file`, `--priority`, `--label`, `--component`,
-`--affects-version`, `--fix-version`, or `--field`.
+`--affects-version`, `--affects-later-versions`, `--no-affects-later-versions`,
+`--fix-version`, or `--field`.
 
 ```sh
 cubrid-jira update CBRD-XXXXX --description-file notes.md
 cubrid-jira update CBRD-XXXXX --label oos --label vacuum
 cubrid-jira update CBRD-XXXXX --affects-version guava
+cubrid-jira update CBRD-XXXXX --affects-version 11.3 --affects-later-versions
+cubrid-jira update CBRD-XXXXX --no-affects-later-versions --affects-version "11.4 Patch 7"
 cubrid-jira update CBRD-XXXXX --fix-version guava
 ```
 
 - `--label`, `--component`, `--affects-version`, and `--fix-version` replace
   the whole list. To add one value, pass the existing values too. (`11.5`
   normalizes to `guava` for `--affects-version` only.)
+- `--affects-later-versions` (`CBRD` only) checks `Affects Later Versions`;
+  `--no-affects-later-versions` unchecks it. JIRA's checkbox expansion is
+  additive only, so unchecking it does **not** remove versions already in
+  `Affects Version/s`—pass `--affects-version` alongside
+  `--no-affects-later-versions` to replace the list. Check `Affects Later Versions`
+  in `cubrid-jira search` before narrowing `Affects Version/s` on an existing
+  issue so JIRA does not reject patch-only edits or re-add major versions.
 - `--description-file -` reads the description from stdin.
 
 ### Set any field with `--field`

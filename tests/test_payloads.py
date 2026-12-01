@@ -10,6 +10,7 @@ from cubrid_jira.cli import (
     build_link_payload,
     build_transition_payload,
     build_update_payload,
+    expand_affects_later_versions,
     resolve_transition_id,
 )
 from cubrid_jira.fields import (
@@ -45,6 +46,7 @@ def test_create_payload_full():
         labels=["a", "b"],
         components=["sql", "broker"],
         affects_versions=["guava"],
+        affects_later_versions=True,
     )
     fields = out["fields"]
     assert fields["priority"] == {"name": "Major"}
@@ -52,13 +54,21 @@ def test_create_payload_full():
     assert fields["labels"] == ["a", "b"]
     assert fields["components"] == [{"name": "sql"}, {"name": "broker"}]
     assert fields["versions"] == [{"name": "guava"}]
+    assert fields["customfield_214134"] == [{"value": "Yes"}]
     assert fields["description"] == "body text"
 
 
 def test_transition_payload_with_affects_versions():
-    assert build_transition_payload("701", affects_versions=["guava", "11.4 Patch 7"]) == {
+    assert build_transition_payload(
+        "701",
+        affects_versions=["guava", "11.4 Patch 7"],
+        affects_later_versions=True,
+    ) == {
         "transition": {"id": "701"},
-        "fields": {"versions": [{"name": "guava"}, {"name": "11.4 Patch 7"}]},
+        "fields": {
+            "versions": [{"name": "guava"}, {"name": "11.4 Patch 7"}],
+            "customfield_214134": [{"value": "Yes"}],
+        },
     }
 
 
@@ -139,6 +149,38 @@ def test_update_payload_affects_versions_shape():
         "fields": {"versions": [{"name": "guava"}]}
     }
     assert build_update_payload(affects_versions=[]) == {"fields": {"versions": []}}
+
+
+def test_update_payload_affects_later_versions_shape():
+    assert build_update_payload(affects_later_versions=True) == {
+        "fields": {"customfield_214134": [{"value": "Yes"}]}
+    }
+    assert build_update_payload(affects_later_versions=False) == {
+        "fields": {"customfield_214134": []}
+    }
+    assert build_update_payload(affects_later_versions=None) == {"fields": {}}
+
+
+@pytest.mark.parametrize("versions, expected", [
+    (["10.2"], ["10.2", "11.0", "11.2", "11.3", "11.4", "guava"]),
+    (["11.3"], ["11.3", "11.4", "guava"]),
+    (["11.4"], ["11.4", "guava"]),
+    (["11.3", "11.4 Patch 7"], ["11.3", "11.4 Patch 7", "11.4", "guava"]),
+])
+def test_expand_affects_later_versions_valid(versions, expected):
+    assert expand_affects_later_versions(versions) == expected
+
+
+@pytest.mark.parametrize("versions", [
+    [],
+    ["guava"],
+    ["11.4 Patch 7"],
+    ["10.1"],
+    ["11.1"],
+])
+def test_expand_affects_later_versions_rejects_missing_major_start(versions):
+    with pytest.raises(ValueError, match="starting major version"):
+        expand_affects_later_versions(versions)
 
 
 def test_update_payload_full():

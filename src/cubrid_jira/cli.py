@@ -85,9 +85,14 @@ from cubrid_jira.wizard import (
 )
 
 ALLOWED_LINK_TYPES = ("Blocks", "Cloners", "Duplicate", "Relates")
-AFFECTS_VERSION_REQUIRED_PROJECTS = frozenset({"CBRD", "APIS", "TOOLS"})
+AFFECTS_VERSION_REQUIRED_PROJECTS = frozenset({"CBRD"})
 AFFECTS_VERSION_REQUIRED_TYPE = "correct error"
 AFFECTS_VERSION_ALIASES = {"11.5": "guava"}
+AFFECTS_LATER_VERSIONS_FIELD_ID = "customfield_214134"
+AFFECTS_LATER_VERSIONS_PROJECTS = frozenset({"CBRD"})
+AFFECTS_LATER_VERSIONS_OPTION = [{"value": "Yes"}]
+AFFECTS_LATER_VERSIONS_CHAIN = ("10.2", "11.0", "11.2", "11.3", "11.4", "guava")
+AFFECTS_LATER_VERSIONS_STARTS = frozenset(AFFECTS_LATER_VERSIONS_CHAIN[:-1])
 # Company rule: Planned Version(s) is managed exclusively by triage
 # (cubrid todo / hornetmj); developers set Affects Version/s instead.
 PLANNED_VERSION_FIELD_ID = "customfield_210441"
@@ -174,6 +179,46 @@ def _warn_affects_version_aliases(remapped: list[tuple[str, str]]) -> None:
         )
 
 
+def expand_affects_later_versions(versions: list[str]) -> list[str]:
+    """Validate a starting major version and compute JIRA's expanded Affects Version/s.
+
+    JIRA's Affects Later Versions checkbox (customfield_214134) requires a
+    starting major version from ``10.2, 11.0, 11.2, 11.3, 11.4`` and appends
+    every subsequent version in ``AFFECTS_LATER_VERSIONS_CHAIN`` up to
+    ``guava`` on save. ``10.1``, ``11.1``, patch-only, and ``guava``-only
+    inputs do not satisfy the checkbox rule.
+    """
+    indices = [
+        AFFECTS_LATER_VERSIONS_CHAIN.index(v)
+        for v in versions
+        if v in AFFECTS_LATER_VERSIONS_STARTS
+    ]
+    if not indices:
+        raise ValueError(
+            "Affects Later Versions requires a starting major version from "
+            "10.2, 11.0, 11.2, 11.3, 11.4 (10.1, 11.1, patch-only, and "
+            "guava-only are invalid with --affects-later-versions)."
+        )
+    min_idx = min(indices)
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for v in [*versions, *AFFECTS_LATER_VERSIONS_CHAIN[min_idx:]]:
+        if v not in seen:
+            seen.add(v)
+            expanded.append(v)
+    return expanded
+
+
+def _extract_version_names(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    names: list[str] = []
+    for item in raw:
+        if isinstance(item, dict) and item.get("name"):
+            names.append(str(item["name"]).strip())
+    return [n for n in names if n]
+
+
 def build_create_payload(
     project: str,
     issue_type: str,
@@ -186,6 +231,7 @@ def build_create_payload(
     labels: list[str] | None = None,
     components: list[str] | None = None,
     affects_versions: list[str] | None = None,
+    affects_later_versions: bool = False,
     custom_fields: dict[str, object] | None = None,
 ) -> dict:
     fields: dict = {
@@ -207,6 +253,10 @@ def build_create_payload(
         fields["components"] = [{"name": c} for c in components]
     if affects_versions:
         fields["versions"] = [{"name": v} for v in affects_versions]
+    if affects_later_versions:
+        fields[AFFECTS_LATER_VERSIONS_FIELD_ID] = [
+            dict(opt) for opt in AFFECTS_LATER_VERSIONS_OPTION
+        ]
     if custom_fields:
         for k, v in custom_fields.items():
             fields[k] = v
@@ -221,11 +271,13 @@ def build_update_payload(
     labels: list[str] | None = None,
     components: list[str] | None = None,
     affects_versions: list[str] | None = None,
+    affects_later_versions: bool | None = None,
     fix_versions: list[str] | None = None,
     custom_fields: dict[str, object] | None = None,
 ) -> dict:
-    # labels/components/versions/fixVersions use `is not None` so callers can deliberately
-    # pass [] to *clear* the field — Jira treats absent keys and empty lists differently.
+    # labels/components/versions/fixVersions/customfield_214134 use `is not None`
+    # so callers can deliberately pass [] / False to *clear* the field — Jira
+    # treats absent keys and empty lists differently.
     fields: dict = {}
     if summary is not None:
         fields["summary"] = summary
@@ -239,6 +291,12 @@ def build_update_payload(
         fields["components"] = [{"name": c} for c in components]
     if affects_versions is not None:
         fields["versions"] = [{"name": v} for v in affects_versions]
+    if affects_later_versions is True:
+        fields[AFFECTS_LATER_VERSIONS_FIELD_ID] = [
+            dict(opt) for opt in AFFECTS_LATER_VERSIONS_OPTION
+        ]
+    elif affects_later_versions is False:
+        fields[AFFECTS_LATER_VERSIONS_FIELD_ID] = []
     if fix_versions is not None:
         fields["fixVersions"] = [{"name": v} for v in fix_versions]
     if custom_fields:
@@ -271,6 +329,7 @@ def build_transition_payload(
     resolution_id: str | None = None,
     affects_versions: list[str] | None = None,
     fix_versions: list[str] | None = None,
+    affects_later_versions: bool = False,
 ) -> dict:
     payload: dict = {"transition": {"id": transition_id}}
     fields: dict = {}
@@ -278,6 +337,10 @@ def build_transition_payload(
         fields["resolution"] = {"id": resolution_id}
     if affects_versions:
         fields["versions"] = [{"name": v} for v in affects_versions]
+    if affects_later_versions:
+        fields[AFFECTS_LATER_VERSIONS_FIELD_ID] = [
+            dict(opt) for opt in AFFECTS_LATER_VERSIONS_OPTION
+        ]
     if fix_versions:
         fields["fixVersions"] = [{"name": v} for v in fix_versions]
     if fields:
@@ -319,6 +382,12 @@ def transition_resolution_field(transition: dict) -> dict | None:
 def transition_versions_field(transition: dict) -> dict | None:
     """The transition screen's ``versions`` (Affects Version/s) field, or None."""
     field = (transition.get("fields") or {}).get("versions")
+    return field if isinstance(field, dict) else None
+
+
+def transition_affects_later_field(transition: dict) -> dict | None:
+    """The transition screen's ``Affects Later Versions`` field, or None."""
+    field = (transition.get("fields") or {}).get(AFFECTS_LATER_VERSIONS_FIELD_ID)
     return field if isinstance(field, dict) else None
 
 
@@ -402,6 +471,11 @@ def compact_transition(transition: dict) -> dict:
     if vfield is not None:
         out["versions"] = {
             "required": bool(vfield.get("required")),
+        }
+    lfield = transition_affects_later_field(transition)
+    if lfield is not None:
+        out["affectsLaterVersions"] = {
+            "required": bool(lfield.get("required")),
         }
     # Most screens carry an optional fixVersions; list it only where it is needed.
     if transition_requires_fix_version(transition):
@@ -933,20 +1007,52 @@ def cmd_create(args) -> None:
         print("Error: --field Affects Version/s conflicts with --affects-version; "
               "set Affects Version/s with --affects-version only.", file=sys.stderr)
         sys.exit(1)
+    if args.affects_later_versions and AFFECTS_LATER_VERSIONS_FIELD_ID in custom:
+        print("Error: --field Affects Later Versions conflicts with --affects-later-versions; "
+              "set it with --affects-later-versions only.", file=sys.stderr)
+        sys.exit(1)
 
+    project_upper = args.project.strip().upper()
     if (
-        args.project.strip().upper() in AFFECTS_VERSION_REQUIRED_PROJECTS
+        project_upper in AFFECTS_VERSION_REQUIRED_PROJECTS
         and args.type.strip().casefold() == AFFECTS_VERSION_REQUIRED_TYPE
     ):
         has_versions = bool(affects_versions) or bool(custom.get("versions"))
         if not has_versions:
             print(
                 "Error: Affects Version/s is required for Correct Error issues in "
-                "CBRD/APIS/TOOLS. Pass --affects-version VERSION "
+                "CBRD. Pass --affects-version VERSION "
                 "(use --affects-version guava for 11.5/develop).",
                 file=sys.stderr,
             )
             sys.exit(1)
+
+    wants_later = (
+        bool(args.affects_later_versions)
+        or bool(custom.get(AFFECTS_LATER_VERSIONS_FIELD_ID))
+    )
+    if wants_later:
+        if project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
+            print(
+                "Error: Affects Later Versions is only supported in CBRD "
+                "(APIS/TOOLS do not use this rule).",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        effective_versions = (
+            affects_versions
+            if affects_versions is not None
+            else _extract_version_names(custom.get("versions"))
+        )
+        try:
+            expanded = expand_affects_later_versions(effective_versions)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(
+            f"Note: JIRA will auto-expand Affects Version/s on save to: {', '.join(expanded)}.",
+            file=sys.stderr,
+        )
 
     payload = build_create_payload(
         project=args.project,
@@ -960,6 +1066,7 @@ def cmd_create(args) -> None:
         labels=args.labels,
         components=args.components,
         affects_versions=affects_versions,
+        affects_later_versions=args.affects_later_versions,
         custom_fields=custom,
     )
 
@@ -1403,6 +1510,8 @@ def _transition_list_line(t: dict) -> str:
     if vfield is not None:
         req = "required" if vfield.get("required") else "optional"
         line += f"  [versions ({req}) via --affects-version]"
+    if transition_affects_later_field(t) is not None:
+        line += "  [Affects Later Versions via --affects-later-versions]"
     if transition_requires_fix_version(t):
         line += "  [fixVersions (required) via --fix-version]"
     return line
@@ -1425,6 +1534,9 @@ def cmd_transition(args) -> None:
             sys.exit(1)
         if args.affects_versions is not None:
             print("Error: --affects-version requires --to.", file=sys.stderr)
+            sys.exit(1)
+        if args.affects_later_versions:
+            print("Error: --affects-later-versions requires --to.", file=sys.stderr)
             sys.exit(1)
         if args.fix_versions is not None:
             print("Error: --fix-version requires --to.", file=sys.stderr)
@@ -1500,6 +1612,33 @@ def cmd_transition(args) -> None:
         )
         sys.exit(1)
 
+    if args.affects_later_versions:
+        project_upper = key.split("-", 1)[0].upper()
+        if project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
+            print(
+                "Error: Affects Later Versions is only supported in CBRD "
+                "(APIS/TOOLS do not use this rule).",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if transition_affects_later_field(transition) is None:
+            print(
+                f"Error: Transition {tname!r} has no Affects Later Versions field; "
+                f"set it with `cubrid-jira update {key} --affects-later-versions` instead.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        if affects_versions:
+            try:
+                expanded = expand_affects_later_versions(affects_versions)
+            except ValueError as e:
+                print(f"Error: {e}", file=sys.stderr)
+                sys.exit(1)
+            print(
+                f"Note: JIRA will auto-expand Affects Version/s on save to: {', '.join(expanded)}.",
+                file=sys.stderr,
+            )
+
     if resolution is not None and _output_format(args) == "text":
         print(
             f"Resolution: {resolution['name']} (id {resolution['id']})",
@@ -1510,6 +1649,8 @@ def cmd_transition(args) -> None:
             f"Affects Version/s: {', '.join(affects_versions)}",
             file=sys.stderr,
         )
+    if args.affects_later_versions and _output_format(args) == "text":
+        print("Affects Later Versions: Yes", file=sys.stderr)
     if fix_versions and _output_format(args) == "text":
         print(f"Fix Version/s: {', '.join(fix_versions)}", file=sys.stderr)
 
@@ -1521,6 +1662,7 @@ def cmd_transition(args) -> None:
             resolution["id"] if resolution else None,
             affects_versions=affects_versions,
             fix_versions=fix_versions,
+            affects_later_versions=args.affects_later_versions,
         ),
     )
 
@@ -1529,6 +1671,8 @@ def cmd_transition(args) -> None:
         transition_extra["resolution"] = resolution
     if affects_versions:
         transition_extra["affects_versions"] = affects_versions
+    if args.affects_later_versions:
+        transition_extra["affects_later_versions"] = True
     if fix_versions:
         transition_extra["fix_versions"] = fix_versions
 
@@ -1612,10 +1756,55 @@ def cmd_update(args) -> None:
         print("Error: --field Affects Version/s conflicts with --affects-version; "
               "set Affects Version/s with --affects-version only.", file=sys.stderr)
         sys.exit(1)
+    if args.affects_later_versions is not None and AFFECTS_LATER_VERSIONS_FIELD_ID in custom:
+        print("Error: --field Affects Later Versions conflicts with --affects-later-versions / "
+              "--no-affects-later-versions; set it with those flags only.", file=sys.stderr)
+        sys.exit(1)
     if fix_versions is not None and "fixVersions" in custom:
         print("Error: --field Fix Version/s conflicts with --fix-version; "
               "set Fix Version/s with --fix-version only.", file=sys.stderr)
         sys.exit(1)
+
+    project_upper = key.split("-", 1)[0].upper()
+    if args.affects_later_versions is not None or AFFECTS_LATER_VERSIONS_FIELD_ID in custom:
+        if project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
+            print(
+                "Error: Affects Later Versions is only supported in CBRD "
+                "(APIS/TOOLS do not use this rule).",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+    wants_later = (
+        args.affects_later_versions is True
+        or bool(custom.get(AFFECTS_LATER_VERSIONS_FIELD_ID))
+    )
+    if wants_later and (affects_versions is not None or "versions" in custom):
+        effective_versions = (
+            affects_versions
+            if affects_versions is not None
+            else _extract_version_names(custom.get("versions"))
+        )
+        try:
+            expanded = expand_affects_later_versions(effective_versions)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(
+            f"Note: JIRA will auto-expand Affects Version/s on save to: {', '.join(expanded)}.",
+            file=sys.stderr,
+        )
+
+    if (
+        args.affects_later_versions is False
+        and affects_versions is None
+        and "versions" not in custom
+    ):
+        print(
+            "Note: unchecking Affects Later Versions does not remove previously "
+            "auto-added versions; pass --affects-version to replace the list if needed.",
+            file=sys.stderr,
+        )
 
     payload = build_update_payload(
         summary=args.summary,
@@ -1624,6 +1813,7 @@ def cmd_update(args) -> None:
         labels=args.labels,
         components=args.components,
         affects_versions=affects_versions,
+        affects_later_versions=args.affects_later_versions,
         fix_versions=fix_versions,
         custom_fields=custom,
     )
@@ -1631,7 +1821,8 @@ def cmd_update(args) -> None:
         print(
             "Error: nothing to update; pass at least one of "
             "--description-file / --summary / --priority / --label / "
-            "--component / --affects-version / --fix-version / --field",
+            "--component / --affects-version / --affects-later-versions / "
+            "--no-affects-later-versions / --fix-version / --field",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -2133,8 +2324,42 @@ def _add_affects_version_flag(p: argparse.ArgumentParser) -> None:
         metavar="VERSION",
         help=(
             "Affects Version/s name (e.g. guava). Repeat for multiple versions. "
-            "Required for Correct Error in CBRD/APIS/TOOLS; '11.5' normalizes "
-            "to 'guava'."
+            "Required for Correct Error in CBRD; '11.5' normalizes to 'guava'."
+        ),
+    )
+
+
+def _add_affects_later_versions_flag(
+    p: argparse.ArgumentParser, *, allow_clear: bool = False
+) -> None:
+    help_on = (
+        "Check 'Affects Later Versions' (CBRD only). Requires a starting major "
+        "version from 10.2, 11.0, 11.2, 11.3, 11.4 so JIRA auto-adds all later "
+        "maintained versions through guava."
+    )
+    if not allow_clear:
+        p.add_argument(
+            "--affects-later-versions",
+            action="store_true",
+            default=False,
+            help=help_on,
+        )
+        return
+    group = p.add_mutually_exclusive_group()
+    group.add_argument(
+        "--affects-later-versions",
+        dest="affects_later_versions",
+        action="store_true",
+        default=None,
+        help=help_on,
+    )
+    group.add_argument(
+        "--no-affects-later-versions",
+        dest="affects_later_versions",
+        action="store_false",
+        help=(
+            "Uncheck 'Affects Later Versions' (CBRD only; does not remove "
+            "previously auto-added versions unless --affects-version is also passed)."
         ),
     )
 
@@ -2332,6 +2557,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--component", action="append", dest="components",
                           metavar="NAME", help="Repeat for multiple components.")
     _add_affects_version_flag(p_create)
+    _add_affects_later_versions_flag(p_create)
     p_create.add_argument("--link-relates", action="append", dest="link_relates",
                           metavar="KEY",
                           help="After creation, link the new issue as 'Relates' to KEY.")
@@ -2453,6 +2679,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     _add_affects_version_flag(p_transition)
+    _add_affects_later_versions_flag(p_transition)
     _add_fix_version_flag(p_transition)
     _add_write_globals(p_transition)
     p_transition.set_defaults(func=cmd_transition)
@@ -2487,6 +2714,7 @@ def _build_parser() -> argparse.ArgumentParser:
                           help="Repeat for multiple components. NOTE: replaces the "
                                "full component list.")
     _add_affects_version_flag(p_update)
+    _add_affects_later_versions_flag(p_update, allow_clear=True)
     _add_fix_version_flag(p_update)
     _add_field_flag(p_update)
     _add_body_input_flag(p_update, "--description-file")

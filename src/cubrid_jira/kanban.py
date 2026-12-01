@@ -14,7 +14,7 @@ from rich.text import Text
 
 from cubrid_jira.auth import resolve_credentials
 from cubrid_jira.http import JiraError, exit_code_for_http, search_issues
-from cubrid_jira.markdown import format_kanban_markdown
+from cubrid_jira.markdown import format_affects_versions_compact, format_kanban_markdown
 from cubrid_jira.server import DEFAULT_SERVER, normalize_server
 
 
@@ -114,10 +114,7 @@ def print_kanban(
             fields = issue.get("fields", {})
             key = issue["key"]
             issue_type = (fields.get("issuetype") or {}).get("name") or "?"
-            affects = ", ".join(
-                v["name"] for v in (fields.get("versions") or [])
-                if isinstance(v, dict) and v.get("name")
-            ) or "-"
+            affects = format_affects_versions_compact(fields.get("versions"))
             updated = (fields.get("updated") or "")[:10]
             summary = " ".join((fields.get("summary") or "").split())
             row = [Text(key, style=f"link {base}/browse/{key}")]

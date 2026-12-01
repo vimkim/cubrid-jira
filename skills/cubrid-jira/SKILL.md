@@ -63,14 +63,17 @@ Every transition is a live JIRA write. Show the dry-run and send it (`--yes` or 
 
 ## Affects Version/s and Planned Version(s) rules
 
-`CBRD`, `APIS`, and `TOOLS` require `Affects Version/s` (`versions`) when creating a `Correct Error` issue or triaging it (`Open` -> `Confirmed`). Other issue types (`Improve Function/Performance`, `Refactoring`, `Task`, `Sub-task`, etc.) do not require it.
+`CBRD` requires `Affects Version/s` (`versions`) when creating a `Correct Error` issue or triaging it (`Open` -> `Confirmed`). `APIS` and `TOOLS` are exempt (they release only latest versions), and other issue types (`Improve Function/Performance`, `Refactoring`, `Task`, `Sub-task`, etc.) do not require it.
 
 - **Never set, change, or clear `Planned Version(s)` (`customfield_210441`)** during issue creation, updates, or transitions. Per company policy, only triage (`cubrid todo` or team lead `hornetmj`) has permission to touch `Planned Version(s)`.
-- Developers set only `Affects Version/s` (`versions` via `--affects-version`), plus `Fix Version/s` (`fixVersions` via `--fix-version`) when resolving via `Check in fix`.
+- Developers set only `Affects Version/s` (`versions` via `--affects-version`) and, for `CBRD` multi-version defects, `Affects Later Versions` (`customfield_214134` via `--affects-later-versions`), plus `Fix Version/s` (`fixVersions` via `--fix-version`) when resolving via `Check in fix`.
 - `cubrid-jira create` and `cubrid-jira update` enforce this by rejecting `customfield_210441` / `Planned Version(s)` in both dry-run and live (`--yes`) modes.
-- For defects found on the `11.5` development branch (`develop`), pass `--affects-version guava` (`cubrid-jira` also normalizes `11.5` to `guava` on `create`, `update`, and `transition`).
-- `cubrid-jira create` enforces this in dry-run mode for `CBRD`, `APIS`, and `TOOLS` when `--type "Correct Error"`.
-- During triage transitions whose screen exposes `versions`, pass `--affects-version VERSION` to `cubrid-jira transition` (or update it with `cubrid-jira update KEY --affects-version VERSION`).
+- For defects found on the `11.5` development branch (`develop`), pass `--affects-version guava` (`cubrid-jira` also normalizes `11.5` to `guava` on `create`, `update`, and `transition`). Do **not** set `--affects-later-versions` for `guava`-only defects or specific patch/backport regressions.
+- **`Affects Later Versions` (`customfield_214134`, `CBRD` only, Create/Edit/Triage):** When a defect affects a maintained major version and every later maintained version through `guava`, pass `--affects-version <START_MAJOR> --affects-later-versions`. JIRA automatically appends all later versions in `10.2, 11.0, 11.2, 11.3, 11.4, guava` on save (`10.1` and `11.1` are excluded; issues originating before `10.2` start at `10.2`).
+  - `cubrid-jira` rejects `--affects-later-versions` on non-`CBRD` projects and rejects patch-only, `guava`-only, `10.1`, or `11.1` inputs without a valid starting major version (`10.2`, `11.0`, `11.2`, `11.3`, `11.4`).
+  - **Additive-only caveat:** Unchecking `--no-affects-later-versions` does not remove previously auto-added versions. When editing `Affects Version/s` on an existing `CBRD` issue, check `| Affects Later Versions | Yes |` in `cubrid-jira search` first; if narrowing to a patch or subset, pass both `--no-affects-later-versions` and the exact `--affects-version` list.
+- `cubrid-jira create` enforces `Affects Version/s` in dry-run mode for `CBRD` when `--type "Correct Error"`.
+- During triage transitions whose screen exposes `versions` (and `customfield_214134`), pass `--affects-version VERSION` (and `--affects-later-versions` when applicable) to `cubrid-jira transition` (or update it with `cubrid-jira update KEY ...`).
 
 ## Check for duplicates before a write
 

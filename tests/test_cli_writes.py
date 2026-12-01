@@ -1590,16 +1590,15 @@ def test_write_refuses_body_whose_markup_still_touches_korean(
 # --affects-version (Correct Error rule & 11.5 -> guava normalization)
 # --------------------------------------------------------------------------- #
 
-@pytest.mark.parametrize("project", ["CBRD", "APIS", "TOOLS"])
 @pytest.mark.parametrize("live", [False, True])
-def test_create_correct_error_requires_affects_version(
-    fake_server, tmp_path, monkeypatch, capsys, project, live
+def test_create_correct_error_requires_affects_version_for_cbrd(
+    fake_server, tmp_path, monkeypatch, capsys, live
 ):
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     with pytest.raises(SystemExit) as exc:
         main([
             "create",
-            "--project", project,
+            "--project", "CBRD",
             "--type", "Correct Error",
             "--summary", "missing affects version",
             *(["--yes"] if live else []),
@@ -1607,8 +1606,23 @@ def test_create_correct_error_requires_affects_version(
     assert exc.value.code == 1
     assert fake_server.requests == []
     err = capsys.readouterr().err
-    assert "Affects Version/s is required" in err
+    assert "Affects Version/s is required for Correct Error issues in CBRD" in err
     assert "--affects-version guava" in err
+
+
+@pytest.mark.parametrize("project", ["APIS", "TOOLS"])
+def test_create_correct_error_exempts_apis_and_tools_from_affects_version(
+    fake_server, tmp_path, monkeypatch, capsys, project
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    main([
+        "create",
+        "--project", project,
+        "--type", "Correct Error",
+        "--summary", "latest release only",
+    ])
+    body = json.loads(capsys.readouterr().out)
+    assert "versions" not in body["fields"]
 
 
 def test_create_task_without_affects_version_succeeds(
@@ -1751,11 +1765,214 @@ def test_format_issue_markdown_renders_affects_version():
             "issuetype": {"name": "Correct Error"},
             "versions": [{"name": "guava"}, {"name": "11.4 Patch 7"}],
             "fixVersions": [],
+            "customfield_214134": [{"value": "Yes", "id": "214521"}],
             "created": "2026-11-27T00:00:00.000+0900",
             "updated": "2026-11-27T00:00:00.000+0900",
         },
     })
     assert "| Affects Version | guava, 11.4 Patch 7 |" in rendered
+    assert "| Affects Later Versions | Yes |" in rendered
+
+    without_later = markdown.format_issue_markdown({
+        "key": "CBRD-2",
+        "fields": {
+            "summary": "bug2",
+            "status": {"name": "Open"},
+            "issuetype": {"name": "Correct Error"},
+            "versions": [{"name": "guava"}],
+            "customfield_214134": None,
+        },
+    })
+    assert "Affects Later Versions" not in without_later
+
+
+# --------------------------------------------------------------------------- #
+# Affects Later Versions (customfield_214134)
+# --------------------------------------------------------------------------- #
+
+def test_create_affects_later_versions_valid_cbrd(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    main([
+        "create",
+        "--project", "CBRD",
+        "--type", "Correct Error",
+        "--summary", "since 11.3",
+        "--affects-version", "11.3",
+        "--affects-later-versions",
+    ])
+    out = capsys.readouterr()
+    assert "auto-expand Affects Version/s on save to: 11.3, 11.4, guava" in out.err
+    body = json.loads(out.out)
+    assert body["fields"]["versions"] == [{"name": "11.3"}]
+    assert body["fields"]["customfield_214134"] == [{"value": "Yes"}]
+
+
+@pytest.mark.parametrize("project", ["APIS", "TOOLS"])
+def test_create_affects_later_versions_rejects_non_cbrd(
+    fake_server, tmp_path, monkeypatch, capsys, project
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "create",
+            "--project", project,
+            "--type", "Correct Error",
+            "--summary", "non-cbrd",
+            "--affects-version", "11.3",
+            "--affects-later-versions",
+        ])
+    assert exc.value.code == 1
+    assert fake_server.requests == []
+    assert "only supported in CBRD" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("version", ["guava", "11.4 Patch 7", "10.1", "11.1"])
+def test_create_affects_later_versions_rejects_invalid_starting_versions(
+    fake_server, tmp_path, monkeypatch, capsys, version
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "create",
+            "--project", "CBRD",
+            "--type", "Correct Error",
+            "--summary", "bad start",
+            "--affects-version", version,
+            "--affects-later-versions",
+        ])
+    assert exc.value.code == 1
+    assert fake_server.requests == []
+    assert "starting major version" in capsys.readouterr().err
+
+
+def test_create_affects_later_versions_rejects_field_conflict(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "create",
+            "--project", "CBRD",
+            "--type", "Correct Error",
+            "--summary", "conflict",
+            "--affects-version", "11.3",
+            "--affects-later-versions",
+            "--field", 'customfield_214134=[{"value":"Yes"}]',
+        ])
+    assert exc.value.code == 1
+    assert "conflicts with --affects-later-versions" in capsys.readouterr().err
+
+
+def test_update_affects_later_versions_set_clear_and_validation(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+
+    # Dry run without --affects-version makes zero GET requests and sends checkbox
+    main(["update", "CBRD-9", "--affects-later-versions"])
+    assert fake_server.requests == []
+    assert json.loads(capsys.readouterr().out) == {
+        "fields": {"customfield_214134": [{"value": "Yes"}]}
+    }
+
+    # With --affects-version major start, prints expansion note
+    main(["update", "CBRD-9", "--affects-version", "10.2", "--affects-later-versions"])
+    out = capsys.readouterr()
+    assert "10.2, 11.0, 11.2, 11.3, 11.4, guava" in out.err
+    assert json.loads(out.out) == {
+        "fields": {
+            "versions": [{"name": "10.2"}],
+            "customfield_214134": [{"value": "Yes"}],
+        }
+    }
+
+    # With --affects-version patch-only, fails in dry-run
+    with pytest.raises(SystemExit) as exc:
+        main(["update", "CBRD-9", "--affects-version", "11.4 Patch 7", "--affects-later-versions"])
+    assert exc.value.code == 1
+    assert "starting major version" in capsys.readouterr().err
+
+    # Unchecking prints additive-only reminder when --affects-version omitted
+    fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", response=None)
+    main(["update", "CBRD-9", "--no-affects-later-versions", "--yes"])
+    err = capsys.readouterr().err
+    assert "does not remove previously auto-added versions" in err
+    put = next(r for r in fake_server.requests if r.method == "PUT")
+    assert json.loads(put.body.decode()) == {"fields": {"customfield_214134": []}}
+
+    # Rejects non-CBRD key
+    with pytest.raises(SystemExit) as exc:
+        main(["update", "APIS-1", "--affects-later-versions"])
+    assert exc.value.code == 1
+    assert "only supported in CBRD" in capsys.readouterr().err
+
+
+def test_transition_affects_later_versions_supported_listed_and_validated(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    fake_server.route(
+        "GET", TRANSITIONS_GET_CBRD_7,
+        response={"transitions": [
+            {
+                "id": "801",
+                "name": "Triage",
+                "to": {"id": "10001", "name": "Confirmed"},
+                "fields": {
+                    "versions": {"required": False, "allowedValues": [{"name": "11.3"}]},
+                    "customfield_214134": {"required": False, "allowedValues": [{"value": "Yes"}]},
+                },
+            },
+            {
+                "id": "802",
+                "name": "Start Develop",
+                "to": {"id": "3", "name": "Develop"},
+                "fields": {},
+            },
+        ]},
+    )
+
+    # Listing exposes affectsLaterVersions metadata
+    main(["transition", "CBRD-7", "--output", "json"])
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["transitions"][0]["affectsLaterVersions"] == {"required": False}
+    assert "affectsLaterVersions" not in listed["transitions"][1]
+
+    # Without --to rejects --affects-later-versions
+    with pytest.raises(SystemExit) as exc:
+        main(["transition", "CBRD-7", "--affects-later-versions"])
+    assert exc.value.code == 1
+    assert "--affects-later-versions requires --to" in capsys.readouterr().err
+
+    # Screen without customfield_214134 points to update
+    with pytest.raises(SystemExit) as exc:
+        main(["transition", "CBRD-7", "--to", "Start Develop", "--affects-later-versions"])
+    assert exc.value.code == 1
+    assert "cubrid-jira update CBRD-7 --affects-later-versions" in capsys.readouterr().err
+
+    # Valid Triage transition
+    fake_server.route("POST", "/rest/api/2/issue/CBRD-7/transitions", response={})
+    main([
+        "transition", "CBRD-7",
+        "--to", "Triage",
+        "--affects-version", "11.3",
+        "--affects-later-versions",
+        "--yes",
+        "--output", "json",
+    ])
+    post = next(r for r in fake_server.requests if r.method == "POST")
+    assert json.loads(post.body.decode()) == {
+        "transition": {"id": "801"},
+        "fields": {
+            "versions": [{"name": "11.3"}],
+            "customfield_214134": [{"value": "Yes"}],
+        },
+    }
+    res = json.loads(capsys.readouterr().out)
+    assert res["affects_versions"] == ["11.3"]
+    assert res["affects_later_versions"] is True
 
 
 # --------------------------------------------------------------------------- #

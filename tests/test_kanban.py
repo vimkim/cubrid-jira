@@ -11,7 +11,7 @@ from rich.console import Console
 
 from cubrid_jira import auth, kanban
 from cubrid_jira.http import JiraError
-from cubrid_jira.markdown import format_kanban_markdown
+from cubrid_jira.markdown import format_affects_versions_compact, format_kanban_markdown
 
 
 def issue(key, status="Develop", summary="[OOS] Korean 한글 | detail\nnext line", versions=None):
@@ -202,3 +202,35 @@ def test_invalid_page_size_fails_before_request(monkeypatch, page_size):
     with pytest.raises(SystemExit) as error:
         kanban.main(["--page-size", page_size])
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("versions, expected", [
+    ([], "-"),
+    ([{"name": "guava"}], "guava"),
+    ([{"name": "10.2"}, {"name": "11.0"}, {"name": "11.2"}, {"name": "11.3"}, {"name": "11.4"}, {"name": "guava"}], "10.2+"),
+    ([{"name": "11.3"}, {"name": "11.4"}, {"name": "guava"}], "11.3+"),
+    ([{"name": "11.4"}, {"name": "guava"}], "11.4+"),
+    ([{"name": "11.4 Patch 7"}, {"name": "guava"}], "11.4 Patch 7, guava"),
+    ([{"name": "10.2"}, {"name": "11.0"}, {"name": "11.1"}, {"name": "11.2"}, {"name": "11.3"}, {"name": "11.4"}, {"name": "guava"}], "10.2, 11.0, 11.1, 11.2, 11.3, 11.4, guava"),
+])
+def test_compact_affects_versions_display(versions, expected):
+    assert format_affects_versions_compact(versions) == expected
+
+
+def test_kanban_markdown_and_terminal_compact_affects_while_json_stays_raw(fake_server, capsys):
+    chain = [{"name": v} for v in ("10.2", "11.0", "11.2", "11.3", "11.4", "guava")]
+    tickets = [issue("CBRD-1", "Develop", versions=chain)]
+    md = format_kanban_markdown([("Develop", tickets)])
+    assert "| 10.2+ |" in md
+
+    stream = io.StringIO()
+    console = Console(file=stream, width=120, force_terminal=False, color_system=None)
+    kanban.print_kanban([("Develop", tickets)], console=console)
+    assert "10.2+" in stream.getvalue()
+
+    fake_server.route("GET", "", response={"startAt": 0, "total": 1, "issues": tickets})
+    kanban.main(["--output", "json"])
+    result = json.loads(capsys.readouterr().out)
+    assert [v["name"] for v in result["groups"][0]["issues"][0]["fields"]["versions"]] == [
+        "10.2", "11.0", "11.2", "11.3", "11.4", "guava"
+    ]

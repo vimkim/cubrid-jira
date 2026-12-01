@@ -622,6 +622,27 @@ def format_search_results_markdown(
     return "\n".join(lines)
 
 
+AFFECTS_LATER_VERSIONS_CHAIN = ("10.2", "11.0", "11.2", "11.3", "11.4", "guava")
+
+
+def format_affects_versions_compact(versions: list[dict] | None) -> str:
+    """Format Affects Version/s, collapsing full maintained suffix chains to ``<start>+``."""
+    names = [
+        str(v["name"])
+        for v in (versions or [])
+        if isinstance(v, dict) and v.get("name")
+    ]
+    if not names:
+        return "-"
+    if len(names) >= 2:
+        name_set = set(names)
+        for i in range(len(AFFECTS_LATER_VERSIONS_CHAIN) - 1):
+            suffix = AFFECTS_LATER_VERSIONS_CHAIN[i:]
+            if len(name_set) == len(suffix) and name_set == set(suffix):
+                return f"{AFFECTS_LATER_VERSIONS_CHAIN[i]}+"
+    return ", ".join(names)
+
+
 def format_kanban_markdown(
     groups: list[tuple[str, list[dict]]], *, server: str = DEFAULT_SERVER,
 ) -> str:
@@ -642,10 +663,7 @@ def format_kanban_markdown(
             key = issue["key"]
             fields = issue.get("fields", {})
             issue_type = _md_cell((fields.get("issuetype") or {}).get("name", "?"))
-            affects = _md_cell(", ".join(
-                v["name"] for v in (fields.get("versions") or [])
-                if isinstance(v, dict) and v.get("name")
-            ) or "-")
+            affects = _md_cell(format_affects_versions_compact(fields.get("versions")))
             updated = _md_cell((fields.get("updated") or "")[:10])
             summary = _md_cell(fields.get("summary") or "")
             lines.append(
@@ -701,6 +719,14 @@ def format_issue_markdown(data: dict, *, server: str = DEFAULT_SERVER) -> str:
     ]
     if affects_versions:
         lines.append(f"| Affects Version | {', '.join(affects_versions)} |")
+
+    affects_later = [
+        str(opt["value"])
+        for opt in fields.get("customfield_214134", []) or []
+        if isinstance(opt, dict) and opt.get("value")
+    ]
+    if affects_later:
+        lines.append(f"| Affects Later Versions | {', '.join(affects_later)} |")
 
     fix_versions = [v["name"] for v in fields.get("fixVersions", [])]
     if fix_versions:
