@@ -39,6 +39,7 @@ four requests. A `reparent` returns six wizard POSTs.
 | `comment-update` | `{"issue": "CBRD-1", "comment_id": "42", "updated": true}` |
 | `comment-delete` | `{"issue": "CBRD-1", "comment_id": "42", "deleted": true}` |
 | `link` | `{"inward": "CBRD-1", "outward": "CBRD-2", "type": "Relates"}` |
+| `unlink` | `{"deleted": true, "link": {"id": "490846", "type": "Relates", "direction": "outward", "issue": "CBRD-1", "other": "CBRD-2"}}`. The dry-run plan carries the same `link` object next to `requests`. |
 | `transition --to` | `{"issue": "CBRD-1", "transition_id": "21", "to": "In Progress"}` |
 | `assign` | `{"issue": "CBRD-1", "assignee": "jdoe"}`. `assignee` is `null` after `--to ""`. |
 | `update` | `{"issue": "CBRD-1", "updated_fields": ["description", "summary"]}` |
@@ -101,8 +102,8 @@ issue that fails, unless the failure is a 401. Three cases need care:
   prints the atomicity warning and exits 1, or 2 if the cause was a 401.
 - Dry runs of `comment`, `comment-update`, `comment-delete`, `link`, `assign`,
   and `update` send no request, so they exit 0 for a key that does not exist.
-  Dry runs of `transition` and the structural writes read the issue first and
-  exit 4 for a missing key.
+  Dry runs of `transition`, `unlink`, and the structural writes read the issue
+  first and exit 4 for a missing key.
 
 ## Retries and redirects
 

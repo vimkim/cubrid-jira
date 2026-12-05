@@ -140,6 +140,10 @@ write-dry-create project summary:
 write-dry-link src dst:
     uv run cubrid-jira link "$1" --type Relates --to "$2"
 
+# Preview deleting the Relates link between two issues (read-only GET, no DELETE).
+write-dry-unlink src dst:
+    uv run cubrid-jira unlink "$1" --to "$2" --type Relates
+
 # Preview a transition: just write-dry-transition CBRD-1 'In Progress'.
 write-dry-transition issue name:
     uv run cubrid-jira transition "$1" --to "$2"

@@ -10,7 +10,7 @@ command      cubrid-jira <subcommand> [args]; `cubrid-jira <subcommand> --help` 
 reads        search KEY | jql "QUERY" | attachment KEY | comment-list KEY | transition KEY
              | lint FILE|KEY
              GET only. Run them freely.
-writes       create | comment | comment-update | comment-delete | link | transition --to
+writes       create | comment | comment-update | comment-delete | link | unlink | transition --to
              | assign | update | convert-to-issue | convert-to-subtask | reparent
 gate         a write without --yes is a dry run: it prints the plan and sends nothing
 credentials  CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD, else ~/.netrc. No prompt.

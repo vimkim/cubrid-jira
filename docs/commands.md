@@ -9,7 +9,7 @@ Commands fall into three groups:
 | Group | Subcommands | Credentials | `--yes` |
 |---|---|---|---|
 | Read | `search`, `jql`, `attachment`, `lint`, `comment-list`, `cubrid-jira-kanban` | Optional for `search`, `jql`, `attachment`, and `lint`. Required for the others. | Not used |
-| Field write | `create`, `comment`, `comment-update`, `comment-delete`, `link`, `transition`, `assign`, `update` | Required to send | Required to send |
+| Field write | `create`, `comment`, `comment-update`, `comment-delete`, `link`, `unlink`, `transition`, `assign`, `update` | Required to send | Required to send |
 | Structural write | `convert-to-issue`, `convert-to-subtask`, `reparent` | Required to send | Required to send |
 
 For output shapes and exit codes, see
@@ -217,6 +217,7 @@ cubrid-jira comment        ISSUE --body-file PATH [--from {markdown,jira}]
 cubrid-jira comment-update ISSUE --id COMMENT-ID --body-file PATH [--from {markdown,jira}]
 cubrid-jira comment-delete ISSUE --id COMMENT-ID
 cubrid-jira link           ISSUE --type {Blocks,Cloners,Duplicate,Relates} --to KEY
+cubrid-jira unlink         ISSUE (--to KEY [--type TYPE] | --link-id ID)
 cubrid-jira transition     ISSUE [--to NAME] [--resolution NAME]
                            [--affects-version VER ...] [--affects-later-versions]
                            [--fix-version VER ...]
@@ -300,6 +301,33 @@ cubrid-jira link CBRD-XXXXX --type Relates --to CBRD-YYYYY
 
 `ISSUE` becomes the inward issue and `--to` the outward issue. `--type` must be
 `Blocks`, `Cloners`, `Duplicate`, or `Relates`.
+
+#### `unlink`
+
+```sh
+cubrid-jira unlink CBRD-XXXXX --to CBRD-YYYYY --type Relates
+cubrid-jira unlink CBRD-XXXXX --link-id 490846
+```
+
+`unlink` deletes exactly one issue link. It reads `ISSUE`'s links with
+`GET /rest/api/2/issue/ISSUE?fields=issuelinks`, which runs in dry runs too,
+and then sends `DELETE /rest/api/2/issueLink/ID`.
+
+- Pass `--to KEY`, `--link-id ID`, or both. `--to` matches the other issue in
+  either direction. `--type` keeps only links of that type name, compared
+  without case. `--link-id` must be one of `ISSUE`'s links.
+- If no link matches, the command exits 1 and lists `ISSUE`'s links. If more
+  than one matches, for example a link in each direction or links of several
+  types, it exits 1 and lists the candidates with their id, type, and
+  direction. Narrow the choice with `--type` or `--link-id`. It never deletes
+  more than one link.
+- `direction` is seen from `ISSUE`, as `search` shows it: `outward` when
+  `ISSUE` is the link's source (`ISSUE relates to KEY`), `inward` when `KEY`
+  is.
+- The dry run prints `Resolved link ID: ...` with the type, the direction, and
+  both keys, then the `DELETE` request. A live run prints
+  `# About to DELETE link ...` on stderr before it sends the request. The
+  delete cannot be undone; recreate the link with `link`.
 
 #### `transition`
 
@@ -558,7 +586,7 @@ once. Do not retry `reparent` in a loop.
 | `comment-list`, `jql`, `attachment`, `lint` | None. |
 | `create` | Fetches the new issue and saves it. With `--parent`, deletes the parent's cached files so its subtask list refreshes on the next read. |
 | `comment`, `comment-update`, `comment-delete`, `transition`, `assign`, `update` | Deletes the issue's cached Markdown, so the next `search` fetches it. |
-| `link` | Deletes the cached Markdown of both issues. |
+| `link`, `unlink` | Deletes the cached Markdown of both issues. |
 | `convert-to-issue`, `convert-to-subtask` | Deletes two entries. See the table in [Structural writes](#structural-writes). |
 | `reparent` | Deletes three entries, unless it prints the atomicity warning. |
 

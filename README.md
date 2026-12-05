@@ -25,6 +25,7 @@ prints the exact requests it would send and sends nothing until you add
 | Download attachments, skipping huge files | `cubrid-jira attachment CBRD-27984 --list` |
 | See your open tickets by status | `cubrid-jira-kanban` |
 | Create, comment, link, assign, update, or transition | `cubrid-jira create`, `comment`, `link`, `assign`, `update`, `transition` |
+| Delete a link between two issues | `cubrid-jira unlink CBRD-XXXXX --to CBRD-YYYYY --type Relates` |
 | Move a sub-task to another parent | `cubrid-jira reparent CBRD-XXXXX --to CBRD-YYYYY` |
 | Find `{{code}}` markup that touches a letter or digit | `cubrid-jira lint CBRD-27984` or `cubrid-jira lint report.md` |
 

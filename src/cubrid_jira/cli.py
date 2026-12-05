@@ -7,6 +7,7 @@ jql         GET  /rest/api/2/search — list issues matching a JQL query.
 create      POST /rest/api/2/issue
 comment     POST /rest/api/2/issue/{key}/comment
 link        POST /rest/api/2/issueLink
+unlink      GET  /rest/api/2/issue/{key}?fields=issuelinks  +  DELETE /rest/api/2/issueLink/{id}
 transition  GET  /rest/api/2/issue/{key}/transitions  +  POST same path
 assign      PUT  /rest/api/2/issue/{key}/assignee
 
@@ -1494,6 +1495,136 @@ def cmd_link(args) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# unlink
+# --------------------------------------------------------------------------- #
+
+def _issue_link_view(issue: str, raw: dict) -> dict | None:
+    """Describe one ``issuelinks`` entry of ``issue`` from that issue's side.
+
+    ``direction`` follows the ``search`` rendering: ``outward`` when the entry
+    holds ``outwardIssue`` (``issue`` --[type.outward]--> other) and
+    ``inward`` when it holds ``inwardIssue`` (other --[type.outward]--> ``issue``).
+    Returns ``None`` for an entry with neither side or no id.
+    """
+    link_type = raw.get("type") or {}
+    if "outwardIssue" in raw:
+        direction, other = "outward", (raw["outwardIssue"] or {}).get("key")
+    elif "inwardIssue" in raw:
+        direction, other = "inward", (raw["inwardIssue"] or {}).get("key")
+    else:
+        return None
+    link_id = raw.get("id")
+    if link_id is None or not other:
+        return None
+    name = link_type.get("name") or "?"
+    if direction == "outward":
+        phrase = f"{issue} {link_type.get('outward') or name} {other}"
+    else:
+        phrase = f"{issue} {link_type.get('inward') or name} {other}"
+    return {
+        "id": str(link_id),
+        "type": name,
+        "direction": direction,
+        "issue": issue,
+        "other": other,
+        "phrase": phrase,
+    }
+
+
+def _link_candidate_line(link: dict) -> str:
+    return (
+        f"  id={link['id']}  type={link['type']}  direction={link['direction']}"
+        f"  {link['phrase']}"
+    )
+
+
+def _print_link_candidates(title: str, links: list[dict]) -> None:
+    print(title, file=sys.stderr)
+    if not links:
+        print("  (none)", file=sys.stderr)
+    for link in links:
+        print(_link_candidate_line(link), file=sys.stderr)
+
+
+def cmd_unlink(args) -> None:
+    src = parse_issue_key(args.issue)
+    other = parse_issue_key(args.to) if args.to else None
+    link_id = str(args.link_id).strip() if args.link_id is not None else None
+    if other is None and not link_id:
+        print("Error: unlink needs --to KEY or --link-id ID.", file=sys.stderr)
+        sys.exit(1)
+
+    client = _make_client(args)
+    # Read-only: runs in dry-run too, so the plan names the exact link.
+    data = client.request("GET", f"/rest/api/2/issue/{src}?fields=issuelinks") or {}
+    raw_links = ((data.get("fields") or {}).get("issuelinks")) or []
+    links = [v for v in (_issue_link_view(src, r) for r in raw_links) if v]
+
+    matches = links
+    if link_id:
+        matches = [lk for lk in matches if lk["id"] == link_id]
+    if other:
+        matches = [lk for lk in matches if lk["other"] == other]
+    if args.link_type:
+        wanted = args.link_type.casefold()
+        matches = [lk for lk in matches if lk["type"].casefold() == wanted]
+
+    criteria = []
+    if link_id:
+        criteria.append(f"id {link_id}")
+    if other:
+        criteria.append(f"to {other}")
+    if args.link_type:
+        criteria.append(f"type {args.link_type}")
+    described = ", ".join(criteria)
+
+    if not matches:
+        print(f"Error: no link on {src} matches {described}.", file=sys.stderr)
+        _print_link_candidates(f"Links on {src}:", links)
+        sys.exit(1)
+    if len(matches) > 1:
+        print(
+            f"Error: {len(matches)} links on {src} match {described}; "
+            "refusing to delete more than one. Narrow with --type or --link-id.",
+            file=sys.stderr,
+        )
+        _print_link_candidates("Candidates:", matches)
+        sys.exit(1)
+
+    link = matches[0]
+    resolved = {k: link[k] for k in ("id", "type", "direction", "issue", "other")}
+    if _output_format(args) == "text":
+        print(
+            f"Resolved link {link['id']}: {link['phrase']} "
+            f"(type {link['type']}, {link['direction']} from {src})",
+            file=sys.stderr,
+        )
+    if not _is_dry_run(args):
+        # Irreversible — print a one-line informational warning before sending.
+        print(
+            f"# About to DELETE link {link['id']} ({link['phrase']}).",
+            file=sys.stderr,
+        )
+
+    client.request("DELETE", f"/rest/api/2/issueLink/{link['id']}")
+
+    if _is_dry_run(args):
+        _emit(args, client, None, {"link": resolved})
+        return
+
+    cache_dir = resolve_cache_dir(args.dir, server=args.server)
+    invalidate(src, cache_dir)
+    invalidate(link["other"], cache_dir)
+    if _output_format(args) == "text":
+        print(
+            f"Deleted link {link['id']} ({link['phrase']}); "
+            "cache invalidated for both.",
+            file=sys.stderr,
+        )
+    _emit(args, client, {"deleted": True, "link": resolved})
+
+
+# --------------------------------------------------------------------------- #
 # transition
 # --------------------------------------------------------------------------- #
 
@@ -2659,6 +2790,32 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="Target issue key (outwardIssue).")
     _add_write_globals(p_link)
     p_link.set_defaults(func=cmd_link)
+
+    p_unlink = sub.add_parser(
+        "unlink",
+        help="Delete one link between two issues.",
+        description=(
+            "Delete exactly one issue link. The link is found with a read-only "
+            "GET of ISSUE's issuelinks (it runs in dry-run too), matching --to "
+            "in either direction, then removed with DELETE /rest/api/2/issueLink/ID. "
+            "No match, or more than one, exits 1 and lists the links."
+        ),
+    )
+    p_unlink.add_argument("issue", help="Issue whose link to delete.")
+    p_unlink.add_argument(
+        "--to", default=None, metavar="KEY",
+        help="The other issue of the link, inward or outward.",
+    )
+    p_unlink.add_argument(
+        "--type", default=None, dest="link_type", metavar="TYPE",
+        help="Only match links of this type name (case-insensitive), e.g. Relates.",
+    )
+    p_unlink.add_argument(
+        "--link-id", default=None, metavar="ID",
+        help="Delete this exact link id; it must be one of ISSUE's links.",
+    )
+    _add_write_globals(p_unlink)
+    p_unlink.set_defaults(func=cmd_unlink)
 
     p_transition = sub.add_parser(
         "transition",

@@ -6,7 +6,7 @@ read                search (one issue by key, cache-first) | jql (list by query,
                     | attachment (list/download issue attachments, live)
                     | lint (FILE: {{ }} touching a letter or digit after write conversion;
                       KEY: description + comments as stored, live)
-field-write         create | comment | comment-list | comment-update | comment-delete | link | transition | assign | update
+field-write         create | comment | comment-list | comment-update | comment-delete | link | unlink | transition | assign | update
 structural-write    convert-to-issue | convert-to-subtask | reparent
 credentials         env CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD
                     (no interactive prompt; falls back to ~/.netrc)

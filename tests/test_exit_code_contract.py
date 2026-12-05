@@ -21,6 +21,7 @@ from cubrid_jira.walk import bulk_fetch_main
     [
         (["comment", "CBRD-XXXXX", "--body-file", "note.md"], "CBRD-XXXXX"),
         (["link", "CBRD-1", "--type", "Relates", "--to", "nonsense"], "nonsense"),
+        (["unlink", "CBRD-1", "--to", "nonsense"], "nonsense"),
         (["transition", "not-a-key"], "not-a-key"),
     ],
 )
