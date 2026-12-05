@@ -16,6 +16,7 @@ REPOSITORIES = (
 STALE_APPROVAL = "APPROVED (not at current head)"
 REQUIRED_TEAM = "dev2"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+JSON_SCHEMA_VERSION = 1
 
 
 def github(endpoint, *, paginated=False):
@@ -145,6 +146,11 @@ def main():
         help="require every enlisted reviewer to approve, whatever their team",
     )
     parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print one JSON object on stdout (also on exit 2) instead of text; exit codes are unchanged",
+    )
+    parser.add_argument(
         "--exclude",
         action="append",
         default=[],
@@ -159,11 +165,12 @@ def main():
 
     repo = f"CUBRID/{args.repo.split('/')[1]}"
     pull = f"repos/{repo}/pulls/{args.pr}"
+    live_head = None
     try:
         pr = github(pull)
         author = pr["user"]["login"]
+        live_head = pr.get("head", {}).get("sha", "").lower() or None
         if args.head is not None:
-            live_head = pr["head"]["sha"].lower()
             if live_head != args.head:
                 raise ValueError(f"head moved: {live_head} != {args.head}")
         reviews = latest_reviews(github(f"{pull}/reviews", paginated=True))
@@ -174,16 +181,57 @@ def main():
         roster = team_members(team) if team and reviewers else None
         verdicts = []
         optional = []
+        records = []
         for login, (name, requested_at, is_pending) in sorted(reviewers.items()):
-            approved, status = approval_status(reviews.get(login), requested_at, is_pending, args.head)
-            reason = optional_reason(login, reviews.get(login), roster, team)
+            review = reviews.get(login)
+            approved, status = approval_status(review, requested_at, is_pending, args.head)
+            reason = optional_reason(login, review, roster, team)
             if reason:
                 optional.append((name, f"{status} {reason}"))
             else:
                 verdicts.append((name, approved, status))
+            records.append({
+                "login": name,
+                "required": reason is None,
+                "approved": approved,
+                "status": status,
+                "optional_reason": reason,
+                "review_state": review["state"] if review else None,
+                "review_submitted_at": review.get("submitted_at") if review else None,
+                "review_commit_id": review.get("commit_id") if review else None,
+                "requested_at": requested_at or None,
+                "pending_request": is_pending,
+            })
     except (OSError, ValueError, KeyError, TypeError) as error:
+        if args.json:
+            print(json.dumps({
+                "schema_version": JSON_SCHEMA_VERSION,
+                "repo": repo,
+                "pr": args.pr,
+                "head_sha": live_head,
+                "required_head": args.head,
+                "result": "ERROR",
+                "error": str(error),
+            }))
         print(f"{repo}#{args.pr} ERROR: {error}", file=sys.stderr)
         return 2
+
+    passed = bool(verdicts) and all(approved for _, approved, _ in verdicts)
+    if args.json:
+        print(json.dumps({
+            "schema_version": JSON_SCHEMA_VERSION,
+            "repo": repo,
+            "pr": args.pr,
+            "author": author,
+            "head_sha": live_head,
+            "required_head": args.head,
+            "required_team": team,
+            "result": "PASS" if passed else "BLOCKED",
+            "no_enlisted_reviewers": not verdicts,
+            "reviewers": records,
+            "error": None,
+        }))
+        return 0 if passed else 1
 
     print(f"{repo}#{args.pr}")
     for name, _, status in verdicts:
@@ -192,7 +240,6 @@ def main():
         print(f"{name} {status}")
     if not verdicts:
         print("No enlisted reviewers")
-    passed = bool(verdicts) and all(approved for _, approved, _ in verdicts)
     print("PASS" if passed else "BLOCKED")
     return 0 if passed else 1
 
