@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 
+from cubrid_jira.profiles import profile_for_server
 from cubrid_jira.server import DEFAULT_SERVER, normalize_server
 from cubrid_jira.spacing import normalize_jira_inline_spacing
 
@@ -720,21 +721,24 @@ def format_issue_markdown(data: dict, *, server: str = DEFAULT_SERVER) -> str:
     if affects_versions:
         lines.append(f"| Affects Version | {', '.join(affects_versions)} |")
 
-    affects_later = [
-        str(opt["value"])
-        for opt in fields.get("customfield_214134", []) or []
-        if isinstance(opt, dict) and opt.get("value")
-    ]
-    if affects_later:
-        lines.append(f"| Affects Later Versions | {', '.join(affects_later)} |")
+    profile = profile_for_server(server)
+    if profile.cbrd_policies:
+        affects_later = [
+            str(opt["value"])
+            for opt in fields.get("customfield_214134", []) or []
+            if isinstance(opt, dict) and opt.get("value")
+        ]
+        if affects_later:
+            lines.append(f"| Affects Later Versions | {', '.join(affects_later)} |")
 
     fix_versions = [v["name"] for v in fields.get("fixVersions", [])]
     if fix_versions:
         lines.append(f"| Fix Version | {', '.join(fix_versions)} |")
 
-    planned_versions = [v["name"] for v in fields.get("customfield_210441", []) or []]
-    if planned_versions:
-        lines.append(f"| Planned Version | {', '.join(planned_versions)} |")
+    if profile.cbrd_policies:
+        planned_versions = [v["name"] for v in fields.get("customfield_210441", []) or []]
+        if planned_versions:
+            lines.append(f"| Planned Version | {', '.join(planned_versions)} |")
 
     created = (fields.get("created") or "")[:10]
     updated = (fields.get("updated") or "")[:10]

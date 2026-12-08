@@ -31,8 +31,15 @@ from cubrid_jira.auth import resolve_credentials
 from cubrid_jira.cache import (
     invalidate,
     resolve_attachment_dir,
+    resolve_backup_dir,
     resolve_cache_dir,
+    resolve_createmeta_path,
     resolve_field_map_path,
+)
+from cubrid_jira.defaults import (
+    DefaultsError,
+    load_create_defaults,
+    merge_create_defaults,
 )
 from cubrid_jira.fields import (
     AmbiguousFieldError,
@@ -60,8 +67,20 @@ from cubrid_jira.markdown import (
     format_search_results_markdown,
     markdown_to_jira_body,
 )
+from cubrid_jira.profiles import (
+    COM_PROFILE,
+    ORG_PROFILE,
+    ServerProfile,
+    other_profile_for_project,
+    profile_for_server,
+)
 from cubrid_jira.session import SessionClient, WizardHTTPError, WizardRedirectError
-from cubrid_jira.server import DEFAULT_SERVER, select_server
+from cubrid_jira.server import (
+    DEFAULT_SERVER,
+    ServerValidationError,
+    resolve_server_and_profile,
+    select_server,
+)
 from cubrid_jira.spacing import (
     InlineMarkupError,
     check_inline_markup,
@@ -138,6 +157,8 @@ def _non_negative_int(value: str) -> int:
 
 def normalize_affects_versions(
     versions: list[str] | None,
+    *,
+    apply_aliases: bool = True,
 ) -> tuple[list[str] | None, list[tuple[str, str]]]:
     """Normalize ``--affects-version`` inputs and map aliases like ``11.5`` -> ``guava``."""
     if versions is None:
@@ -149,7 +170,7 @@ def normalize_affects_versions(
         cleaned = raw.strip()
         if not cleaned:
             raise ValueError("--affects-version must not be empty")
-        mapped = AFFECTS_VERSION_ALIASES.get(cleaned, cleaned)
+        mapped = AFFECTS_VERSION_ALIASES.get(cleaned, cleaned) if apply_aliases else cleaned
         if mapped != cleaned:
             remapped.append((cleaned, mapped))
         if mapped not in seen:
@@ -612,7 +633,37 @@ def _read_and_render_jira_body(
         sys.exit(1)
 
 
-def _resolve_custom_fields(args, client: JiraClient) -> dict[str, object]:
+def _active_profile(args) -> ServerProfile:
+    prof = getattr(args, "_profile", None)
+    if isinstance(prof, ServerProfile):
+        return prof
+    return profile_for_server(getattr(args, "server", DEFAULT_SERVER) or DEFAULT_SERVER)
+
+
+def _warn_if_opposing_project(project_or_key: str, profile: ServerProfile) -> None:
+    proj = project_or_key.split("-", 1)[0].strip().upper()
+    other = other_profile_for_project(proj, profile)
+    if other is not None:
+        print(
+            f"Warning: project {proj!r} is typically hosted on {other.base_url} "
+            f"(profile={other.name}), but the active server is {profile.base_url} "
+            f"(profile={profile.name}).",
+            file=sys.stderr,
+        )
+
+
+def _require_read_credentials_if_needed(args) -> None:
+    profile = _active_profile(args)
+    if not profile.allow_anonymous_read:
+        resolve_credentials(args.server)
+
+
+def _resolve_custom_fields(
+    args,
+    client: JiraClient,
+    *,
+    cbrd_policies: bool | None = None,
+) -> dict[str, object]:
     """Translate ``--field FIELD=VALUE`` repetitions into a ``customfield_NNN``
     payload subdict.
 
@@ -634,13 +685,22 @@ def _resolve_custom_fields(args, client: JiraClient) -> dict[str, object]:
     if not specs:
         return {}
 
+    enforce_cbrd = (
+        _active_profile(args).cbrd_policies
+        if cbrd_policies is None
+        else cbrd_policies
+    )
+
     # Decode VALUE per spec: a leading `{` or `[` JSON-parses (so select /
     # cascading-select fields can be passed as {"value": "..."}); anything
     # else stays a raw string.
     parsed: list[tuple[str, object]] = []
     for s in specs:
         name, raw_value = parse_field_spec(s)
-        if name == PLANNED_VERSION_FIELD_ID or name.strip().casefold() in PLANNED_VERSION_FIELD_NAMES:
+        if enforce_cbrd and (
+            name == PLANNED_VERSION_FIELD_ID
+            or name.strip().casefold() in PLANNED_VERSION_FIELD_NAMES
+        ):
             raise FieldSpecError(PLANNED_VERSION_POLICY_ERROR)
         parsed.append((name, decode_field_value(raw_value)))
 
@@ -686,14 +746,17 @@ def _resolve_custom_fields(args, client: JiraClient) -> dict[str, object]:
                 "or pass the explicit id (e.g. --field customfield_12345=...)."
             )
         out[fid] = value
-    if PLANNED_VERSION_FIELD_ID in out:
+    if enforce_cbrd and PLANNED_VERSION_FIELD_ID in out:
         raise FieldSpecError(PLANNED_VERSION_POLICY_ERROR)
     return out
 
 
-def _validate_link_type(link_type: str) -> None:
-    if link_type not in ALLOWED_LINK_TYPES:
-        allowed = " | ".join(ALLOWED_LINK_TYPES)
+def _validate_link_type(
+    link_type: str,
+    allowed_types: tuple[str, ...] = ALLOWED_LINK_TYPES,
+) -> None:
+    if link_type not in allowed_types:
+        allowed = " | ".join(allowed_types)
         print(
             f"Error: --type must be one of [{allowed}]; got {link_type!r}.",
             file=sys.stderr,
@@ -743,6 +806,8 @@ def cmd_search(args) -> None:
         sys.exit(1)
 
     server = args.server
+    profile = _active_profile(args)
+    _warn_if_opposing_project(key, profile)
     out_dir = resolve_cache_dir(args.dir, server=server)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -754,6 +819,8 @@ def cmd_search(args) -> None:
             return
         print(f"Error: No cached markdown for {key}", file=sys.stderr)
         sys.exit(1)
+
+    _require_read_credentials_if_needed(args)
 
     print(f"# Fetching {key} from {server} ...", file=sys.stderr)
     max_depth = 0 if args.no_recurse else 1
@@ -784,6 +851,7 @@ def cmd_search(args) -> None:
 # --------------------------------------------------------------------------- #
 
 def cmd_jql(args) -> None:
+    _require_read_credentials_if_needed(args)
     output = _output_format(args)
     # JSON returns exactly the requested fields. The text table needs its
     # display columns, so union them in — a narrowed --fields can't blank the
@@ -866,6 +934,8 @@ def _print_attachment_manifest(key, manifest, output, out_dir=None):
 def cmd_attachment(args) -> None:
     key = parse_issue_key(args.issue)
     server = args.server
+    _warn_if_opposing_project(key, _active_profile(args))
+    _require_read_credentials_if_needed(args)
     try:
         result = search_issues(
             f"key = {key}", fields="attachment", max_results=1, server=server,
@@ -968,7 +1038,10 @@ def _exit_after_partial_create(args, client, resp, err, *, failed, fix, error_fi
 
 
 def cmd_create(args) -> None:
-    if args.type.casefold() == "sub-task" and args.parent is None:
+    profile = _active_profile(args)
+    _warn_if_opposing_project(args.project, profile)
+
+    if args.type.casefold() in ("sub-task", "부작업") and args.parent is None:
         print("Error: --type Sub-task requires --parent KEY, e.g. --parent CBRD-27193.",
               file=sys.stderr)
         sys.exit(1)
@@ -984,19 +1057,62 @@ def cmd_create(args) -> None:
             args.input_format,
         )
 
+    client = _make_client(args)
     try:
-        affects_versions, remapped_versions = normalize_affects_versions(args.affects_versions)
+        custom = _resolve_custom_fields(args, client, cbrd_policies=profile.cbrd_policies)
+    except (FieldSpecError, AmbiguousFieldError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    defaults_applied: list[str] = []
+    if not getattr(args, "no_defaults", False):
+        try:
+            proj_defaults = load_create_defaults(profile.name, args.project)
+        except DefaultsError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+        if proj_defaults:
+            merged, defaults_applied = merge_create_defaults(
+                proj_defaults,
+                components=args.components,
+                labels=args.labels,
+                assignee=args.assignee,
+                priority=args.priority,
+                affects_versions=args.affects_versions,
+                custom_fields=custom,
+            )
+            eff_components = merged["components"]  # type: ignore[assignment]
+            eff_labels = merged["labels"]  # type: ignore[assignment]
+            eff_assignee = merged["assignee"]  # type: ignore[assignment]
+            eff_priority = merged["priority"]  # type: ignore[assignment]
+            raw_affects = merged["affects_versions"]  # type: ignore[assignment]
+            custom = merged["custom_fields"]  # type: ignore[assignment]
+            if profile.cbrd_policies and PLANNED_VERSION_FIELD_ID in custom:
+                print(f"Error: {PLANNED_VERSION_POLICY_ERROR}", file=sys.stderr)
+                sys.exit(1)
+            for item in defaults_applied:
+                print(f"Note: applied default from defaults.toml: {item}", file=sys.stderr)
+        else:
+            eff_components = args.components
+            eff_labels = args.labels
+            eff_assignee = args.assignee
+            eff_priority = args.priority
+            raw_affects = args.affects_versions
+    else:
+        eff_components = args.components
+        eff_labels = args.labels
+        eff_assignee = args.assignee
+        eff_priority = args.priority
+        raw_affects = args.affects_versions
+
+    try:
+        affects_versions, remapped_versions = normalize_affects_versions(
+            raw_affects, apply_aliases=profile.cbrd_policies
+        )
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     _warn_affects_version_aliases(remapped_versions)
-
-    client = _make_client(args)
-    try:
-        custom = _resolve_custom_fields(args, client)
-    except (FieldSpecError, AmbiguousFieldError) as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
 
     if (args.parent is not None and "parent" in custom
             and custom["parent"] != {"key": args.parent}):
@@ -1015,7 +1131,8 @@ def cmd_create(args) -> None:
 
     project_upper = args.project.strip().upper()
     if (
-        project_upper in AFFECTS_VERSION_REQUIRED_PROJECTS
+        profile.cbrd_policies
+        and project_upper in AFFECTS_VERSION_REQUIRED_PROJECTS
         and args.type.strip().casefold() == AFFECTS_VERSION_REQUIRED_TYPE
     ):
         has_versions = bool(affects_versions) or bool(custom.get("versions"))
@@ -1030,10 +1147,10 @@ def cmd_create(args) -> None:
 
     wants_later = (
         bool(args.affects_later_versions)
-        or bool(custom.get(AFFECTS_LATER_VERSIONS_FIELD_ID))
+        or (profile.cbrd_policies and bool(custom.get(AFFECTS_LATER_VERSIONS_FIELD_ID)))
     )
     if wants_later:
-        if project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
+        if not profile.cbrd_policies or project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
             print(
                 "Error: Affects Later Versions is only supported in CBRD "
                 "(APIS/TOOLS do not use this rule).",
@@ -1063,9 +1180,9 @@ def cmd_create(args) -> None:
         description=description,
         # Priority is not on CBRD's create screen (POST returns 400), but
         # it is on the edit screen; it is sent as a follow-up PUT below.
-        assignee=args.assignee,
-        labels=args.labels,
-        components=args.components,
+        assignee=eff_assignee,
+        labels=eff_labels,
+        components=eff_components,
         affects_versions=affects_versions,
         affects_later_versions=args.affects_later_versions,
         custom_fields=custom,
@@ -1082,19 +1199,19 @@ def cmd_create(args) -> None:
     if args.parent is not None and not _is_dry_run(args):
         invalidate(args.parent, resolve_cache_dir(args.dir, server=args.server))
 
-    if args.priority and (new_key or _is_dry_run(args)):
+    if eff_priority and (new_key or _is_dry_run(args)):
         target = new_key or "<new-issue-key>"
         try:
             client.request(
                 "PUT", f"/rest/api/2/issue/{target}",
-                body=build_update_payload(priority=args.priority),
+                body=build_update_payload(priority=eff_priority),
             )
         except (SystemExit, JiraError) as e:
             _exit_after_partial_create(
                 args, client, resp, e,
-                failed=f"setting priority {args.priority!r}",
+                failed=f"setting priority {eff_priority!r}",
                 fix=f"set it with `cubrid-jira update {new_key} "
-                    f"--priority {args.priority} --yes`",
+                    f"--priority {eff_priority} --yes`",
                 error_field="priority_error",
                 request=f"PUT /rest/api/2/issue/{new_key}",
                 links_created=[], links_unsent=link_specs,
@@ -1120,8 +1237,11 @@ def cmd_create(args) -> None:
                 links_created=link_specs[:i], links_unsent=link_specs[i:],
             )
 
+    dry_extra: dict | None = (
+        {"defaults_applied": defaults_applied} if defaults_applied else None
+    )
     if _is_dry_run(args):
-        _emit(args, client, None)
+        _emit(args, client, None, dry_run_extra=dry_extra)
         return
 
     live_result: dict | None = None
@@ -1145,6 +1265,8 @@ def cmd_create(args) -> None:
             "self": (resp or {}).get("self"),
             "url": url,
         }
+        if defaults_applied:
+            live_result["defaults_applied"] = defaults_applied
         if _output_format(args) == "text":
             print(f"Created {new_key}: {url}", file=sys.stderr)
     else:
@@ -1152,7 +1274,7 @@ def cmd_create(args) -> None:
             print(
                 "Warning: create response did not include a 'key' field; "
                 "cache not updated"
-                + ("; priority not set." if args.priority else "."),
+                + ("; priority not set." if eff_priority else "."),
                 file=sys.stderr,
             )
     _emit(args, client, live_result)
@@ -1283,7 +1405,9 @@ def _lint_issue(args) -> None:
         )
         sys.exit(2)
 
+    _require_read_credentials_if_needed(args)
     key = parse_issue_key(args.issue)
+    _warn_if_opposing_project(key, _active_profile(args))
     fields = (fetch_issue(key, server=args.server) or {}).get("fields") or {}
     comment_block = fields.get("comment") or {}
     comments = comment_block.get("comments") or []
@@ -1468,9 +1592,11 @@ def cmd_comment_delete(args) -> None:
 # --------------------------------------------------------------------------- #
 
 def cmd_link(args) -> None:
-    _validate_link_type(args.link_type)
+    profile = _active_profile(args)
+    _validate_link_type(args.link_type, profile.link_types)
     src = parse_issue_key(args.issue)
     dst = parse_issue_key(args.to)
+    _warn_if_opposing_project(src, profile)
 
     client = _make_client(args)
     client.request(
@@ -1649,7 +1775,9 @@ def _transition_list_line(t: dict) -> str:
 
 
 def cmd_transition(args) -> None:
+    profile = _active_profile(args)
     key = parse_issue_key(args.issue)
+    _warn_if_opposing_project(key, profile)
     client = _make_client(args)
 
     # expand=transitions.fields adds each transition screen's fields, which is
@@ -1687,7 +1815,9 @@ def cmd_transition(args) -> None:
         return
 
     try:
-        affects_versions, remapped_versions = normalize_affects_versions(args.affects_versions)
+        affects_versions, remapped_versions = normalize_affects_versions(
+            args.affects_versions, apply_aliases=profile.cbrd_policies
+        )
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -1717,7 +1847,7 @@ def cmd_transition(args) -> None:
         except ValueError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
-    elif transition_requires_fix_version(transition):
+    elif profile.cbrd_policies and transition_requires_fix_version(transition):
         # A read, so it runs in dry-run too: catch the validator's HTTP 400
         # before --yes instead of after.
         current = client.request("GET", f"/rest/api/2/issue/{key}?fields=fixVersions")
@@ -1745,7 +1875,7 @@ def cmd_transition(args) -> None:
 
     if args.affects_later_versions:
         project_upper = key.split("-", 1)[0].upper()
-        if project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
+        if not profile.cbrd_policies or project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
             print(
                 "Error: Affects Later Versions is only supported in CBRD "
                 "(APIS/TOOLS do not use this rule).",
@@ -1854,7 +1984,9 @@ def cmd_assign(args) -> None:
 # --------------------------------------------------------------------------- #
 
 def cmd_update(args) -> None:
+    profile = _active_profile(args)
     key = parse_issue_key(args.issue)
+    _warn_if_opposing_project(key, profile)
 
     description = None
     if args.description_file:
@@ -1865,7 +1997,9 @@ def cmd_update(args) -> None:
         )
 
     try:
-        affects_versions, remapped_versions = normalize_affects_versions(args.affects_versions)
+        affects_versions, remapped_versions = normalize_affects_versions(
+            args.affects_versions, apply_aliases=profile.cbrd_policies
+        )
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -1878,7 +2012,7 @@ def cmd_update(args) -> None:
 
     client = _make_client(args)
     try:
-        custom = _resolve_custom_fields(args, client)
+        custom = _resolve_custom_fields(args, client, cbrd_policies=profile.cbrd_policies)
     except (FieldSpecError, AmbiguousFieldError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -1897,8 +2031,10 @@ def cmd_update(args) -> None:
         sys.exit(1)
 
     project_upper = key.split("-", 1)[0].upper()
-    if args.affects_later_versions is not None or AFFECTS_LATER_VERSIONS_FIELD_ID in custom:
-        if project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
+    if args.affects_later_versions is not None or (
+        profile.cbrd_policies and AFFECTS_LATER_VERSIONS_FIELD_ID in custom
+    ):
+        if not profile.cbrd_policies or project_upper not in AFFECTS_LATER_VERSIONS_PROJECTS:
             print(
                 "Error: Affects Later Versions is only supported in CBRD "
                 "(APIS/TOOLS do not use this rule).",
@@ -2091,7 +2227,19 @@ def _require_atl(form: dict[str, str | None], where: str) -> tuple[str, str]:
     return form["atl_token"], (form.get("guid") or "")
 
 
+def _require_convert_supported(args) -> None:
+    profile = _active_profile(args)
+    if not profile.convert_wizard_supported:
+        print(
+            f"Error: convert/reparent is not yet supported on {profile.base_url} "
+            f"(profile={profile.name}).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def cmd_convert_to_issue(args) -> None:
+    _require_convert_supported(args)
     key = parse_issue_key(args.issue)
     target_type = args.type or "Task"
 
@@ -2160,6 +2308,7 @@ def cmd_convert_to_issue(args) -> None:
 
 
 def cmd_convert_to_subtask(args) -> None:
+    _require_convert_supported(args)
     if not (args.to or "").strip():
         print("Error: --to <PARENT> is required and must be non-empty.",
               file=sys.stderr)
@@ -2267,6 +2416,7 @@ def _reparent_warning(
 
 
 def cmd_reparent(args) -> None:
+    _require_convert_supported(args)
     if not (args.to or "").strip():
         print("Error: --to <PARENT> is required and must be non-empty.",
               file=sys.stderr)
@@ -2510,7 +2660,25 @@ def _add_fix_version_flag(p: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_write_globals(p: argparse.ArgumentParser) -> None:
+def _add_profile_flag(p: argparse.ArgumentParser, *, default_profile: str | None = None) -> None:
+    p.add_argument(
+        "--profile",
+        choices=("org", "com"),
+        default=None,
+        help=(
+            f"Server profile (org=https://jira.cubrid.org, com=http://jira.cubrid.com"
+            + (f"; default: {default_profile}" if default_profile else "")
+            + ")."
+        ),
+    )
+
+
+def _add_write_globals(
+    p: argparse.ArgumentParser,
+    *,
+    default_server: str = DEFAULT_SERVER,
+    default_profile: str | None = None,
+) -> None:
     p.add_argument(
         "--dry-run",
         action="store_true",
@@ -2525,10 +2693,11 @@ def _add_write_globals(p: argparse.ArgumentParser) -> None:
         "--server",
         default=None,
         help=(
-            f"JIRA server base URL (default: {DEFAULT_SERVER}); "
+            f"JIRA server base URL (default: {default_server}); "
             "use http://jira.cubrid.com for RND issues."
         ),
     )
+    _add_profile_flag(p, default_profile=default_profile)
     p.add_argument(
         "-d", "--dir",
         default=None,
@@ -2558,14 +2727,19 @@ def _add_body_input_flag(p: argparse.ArgumentParser, target: str) -> None:
     )
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(
+    *,
+    prog: str = "cubrid-jira",
+    pinned_profile: str | None = None,
+) -> argparse.ArgumentParser:
+    default_server = COM_PROFILE.base_url if pinned_profile == "com" else DEFAULT_SERVER
     parser = argparse.ArgumentParser(
-        prog="cubrid-jira",
+        prog=prog,
         description=(
             "Read + write CUBRID JIRA issues. Write commands are dry-run by "
             "default; pass --yes to actually send. The default server is "
-            "jira.cubrid.org; server-aware commands can target "
-            "jira.cubrid.com with --server."
+            f"{default_server}; server-aware commands can target "
+            "jira.cubrid.com with --server or cubrid-jira-com."
         ),
     )
     sub = parser.add_subparsers(dest="cmd", required=True, metavar="SUBCOMMAND")
@@ -2578,8 +2752,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_search.add_argument(
         "--server",
         default=None,
-        help=f"JIRA server base URL (default: {DEFAULT_SERVER}).",
+        help=f"JIRA server base URL (default: {default_server}).",
     )
+    _add_profile_flag(p_search, default_profile=pinned_profile)
     p_search.add_argument(
         "-d", "--dir", default=None, metavar="DIR",
         help="Cache directory (default: $CUBRID_JIRA_DIR or "
@@ -2629,9 +2804,10 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_jql.add_argument(
         "--server",
-        default=DEFAULT_SERVER,
-        help=f"JIRA server base URL (default: {DEFAULT_SERVER}).",
+        default=None,
+        help=f"JIRA server base URL (default: {default_server}).",
     )
+    _add_profile_flag(p_jql, default_profile=pinned_profile)
     p_jql.set_defaults(func=cmd_jql)
 
     p_attach = sub.add_parser(
@@ -2659,8 +2835,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_attach.add_argument(
         "--server",
         default=None,
-        help=f"JIRA server base URL (default: {DEFAULT_SERVER}).",
+        help=f"JIRA server base URL (default: {default_server}).",
     )
+    _add_profile_flag(p_attach, default_profile=pinned_profile)
     p_attach.add_argument(
         "--output", choices=("text", "json"), default="text",
         help="Output format. 'text' prints a per-file table; 'json' prints the "
@@ -2695,9 +2872,13 @@ def _build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--link-blocks", action="append", dest="link_blocks",
                           metavar="KEY",
                           help="After creation, link the new issue as 'Blocks' to KEY.")
+    p_create.add_argument(
+        "--no-defaults", action="store_true",
+        help="Ignore ~/.config/cubrid-jira/defaults.toml ($CUBRID_JIRA_DEFAULTS).",
+    )
     _add_field_flag(p_create)
     _add_body_input_flag(p_create, "--description-file")
-    _add_write_globals(p_create)
+    _add_write_globals(p_create, default_server=default_server, default_profile=pinned_profile)
     p_create.set_defaults(func=cmd_create)
 
     p_comment = sub.add_parser("comment", help="Add a comment to an issue.")
@@ -2706,7 +2887,7 @@ def _build_parser() -> argparse.ArgumentParser:
                            help="Markdown file for the comment body; "
                                 "use --from jira for raw Jira wiki markup.")
     _add_body_input_flag(p_comment, "--body-file")
-    _add_write_globals(p_comment)
+    _add_write_globals(p_comment, default_server=default_server, default_profile=pinned_profile)
     p_comment.set_defaults(func=cmd_comment)
 
     p_lint = sub.add_parser(
@@ -2731,8 +2912,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_lint.add_argument(
         "--server", default=None,
-        help=f"JIRA server base URL for issue targets (default: {DEFAULT_SERVER}).",
+        help=f"JIRA server base URL for issue targets (default: {default_server}).",
     )
+    _add_profile_flag(p_lint, default_profile=pinned_profile)
     p_lint.add_argument(
         "--output", choices=("text", "json"), default="text",
         help="'json' prints one result object on stdout.",
@@ -2749,7 +2931,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Keep only the N most recent comments (default 50). "
              "Pass 0 for no limit.",
     )
-    _add_write_globals(p_comment_list)
+    _add_write_globals(p_comment_list, default_server=default_server, default_profile=pinned_profile)
     p_comment_list.set_defaults(func=cmd_comment_list)
 
     p_comment_update = sub.add_parser(
@@ -2767,7 +2949,7 @@ def _build_parser() -> argparse.ArgumentParser:
              "Use --from jira for raw Jira wiki markup.",
     )
     _add_body_input_flag(p_comment_update, "--body-file")
-    _add_write_globals(p_comment_update)
+    _add_write_globals(p_comment_update, default_server=default_server, default_profile=pinned_profile)
     p_comment_update.set_defaults(func=cmd_comment_update)
 
     p_comment_delete = sub.add_parser(
@@ -2779,16 +2961,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "--id", required=True, metavar="COMMENT-ID",
         help="Comment ID to delete (capture via `comment-list --output json`).",
     )
-    _add_write_globals(p_comment_delete)
+    _add_write_globals(p_comment_delete, default_server=default_server, default_profile=pinned_profile)
     p_comment_delete.set_defaults(func=cmd_comment_delete)
 
     p_link = sub.add_parser("link", help="Create a link between two issues.")
     p_link.add_argument("issue", help="Source issue key (inwardIssue).")
     p_link.add_argument("--type", required=True, dest="link_type",
-                        help="Link type: Blocks | Cloners | Duplicate | Relates.")
+                        help="Link type: Blocks | Cloners | Duplicate | Relates "
+                             "(com also supports Git Code Review | Problem/Incident).")
     p_link.add_argument("--to", required=True,
                         help="Target issue key (outwardIssue).")
-    _add_write_globals(p_link)
+    _add_write_globals(p_link, default_server=default_server, default_profile=pinned_profile)
     p_link.set_defaults(func=cmd_link)
 
     p_unlink = sub.add_parser(
@@ -2814,7 +2997,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--link-id", default=None, metavar="ID",
         help="Delete this exact link id; it must be one of ISSUE's links.",
     )
-    _add_write_globals(p_unlink)
+    _add_write_globals(p_unlink, default_server=default_server, default_profile=pinned_profile)
     p_unlink.set_defaults(func=cmd_unlink)
 
     p_transition = sub.add_parser(
@@ -2838,14 +3021,14 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_affects_version_flag(p_transition)
     _add_affects_later_versions_flag(p_transition)
     _add_fix_version_flag(p_transition)
-    _add_write_globals(p_transition)
+    _add_write_globals(p_transition, default_server=default_server, default_profile=pinned_profile)
     p_transition.set_defaults(func=cmd_transition)
 
     p_assign = sub.add_parser("assign", help="Set or clear an issue's assignee.")
     p_assign.add_argument("issue", help="Issue key, e.g. CBRD-12345.")
     p_assign.add_argument("--to", required=True,
                           help='JIRA username, or "" to unassign.')
-    _add_write_globals(p_assign)
+    _add_write_globals(p_assign, default_server=default_server, default_profile=pinned_profile)
     p_assign.set_defaults(func=cmd_assign)
 
     p_update = sub.add_parser(
@@ -2875,7 +3058,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_fix_version_flag(p_update)
     _add_field_flag(p_update)
     _add_body_input_flag(p_update, "--description-file")
-    _add_write_globals(p_update)
+    _add_write_globals(p_update, default_server=default_server, default_profile=pinned_profile)
     p_update.set_defaults(func=cmd_update)
 
     p_convert_issue = sub.add_parser(
@@ -2889,7 +3072,7 @@ def _build_parser() -> argparse.ArgumentParser:
              "page's <select name='issuetype'> at runtime; numeric IDs are NOT "
              "hard-coded since they vary per JIRA install.",
     )
-    _add_write_globals(p_convert_issue)
+    _add_write_globals(p_convert_issue, default_server=default_server, default_profile=pinned_profile)
     p_convert_issue.set_defaults(func=cmd_convert_to_issue)
 
     p_convert_sub = sub.add_parser(
@@ -2903,7 +3086,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--type", default="Sub-task",
         help="Target sub-task type (default: Sub-task). Resolved at runtime.",
     )
-    _add_write_globals(p_convert_sub)
+    _add_write_globals(p_convert_sub, default_server=default_server, default_profile=pinned_profile)
     p_convert_sub.set_defaults(func=cmd_convert_to_subtask)
 
     p_reparent = sub.add_parser(
@@ -2914,20 +3097,31 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reparent.add_argument("issue", help="Sub-task key, e.g. CBRD-12345.")
     p_reparent.add_argument("--to", required=True,
                             help="New parent issue key (must NOT be a Sub-task).")
-    _add_write_globals(p_reparent)
+    _add_write_globals(p_reparent, default_server=default_server, default_profile=pinned_profile)
     p_reparent.set_defaults(func=cmd_reparent)
 
     return parser
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = _build_parser()
+def main(
+    argv: list[str] | None = None,
+    *,
+    pinned_profile: str | None = None,
+    prog: str = "cubrid-jira",
+) -> None:
+    parser = _build_parser(prog=prog, pinned_profile=pinned_profile)
     args = parser.parse_args(argv)
     if hasattr(args, "server"):
         try:
-            args.server = select_server(
-                getattr(args, "issue", ""), args.server,
+            args.server, args._profile = resolve_server_and_profile(
+                getattr(args, "issue", ""),
+                args.server,
+                explicit_profile=getattr(args, "profile", None),
+                pinned_profile=pinned_profile,
             )
+        except ServerValidationError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(2)
         except ValueError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
@@ -2942,6 +3136,16 @@ def main(argv: list[str] | None = None) -> None:
     except (WizardXsrfError, WizardRedirectError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
+
+
+def main_org(argv: list[str] | None = None) -> None:
+    """Entry point for ``cubrid-jira-org`` (pinned to jira.cubrid.org)."""
+    main(argv, pinned_profile="org", prog="cubrid-jira-org")
+
+
+def main_com(argv: list[str] | None = None) -> None:
+    """Entry point for ``cubrid-jira-com`` (pinned to jira.cubrid.com)."""
+    main(argv, pinned_profile="com", prog="cubrid-jira-com")
 
 
 if __name__ == "__main__":

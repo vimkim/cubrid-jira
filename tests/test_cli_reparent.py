@@ -180,22 +180,40 @@ def test_convert_to_issue_preflight_uses_selected_server(
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     _route_meta(
         fake_server,
-        "RND-9",
-        _meta_subtask("RND-9", "9", parent_key="RND-1"),
+        "ALT-9",
+        _meta_subtask("ALT-9", "9", parent_key="ALT-1"),
     )
 
     main([
-        "convert-to-issue", "RND-9",
-        "--server", "http://jira.cubrid.com",
+        "convert-to-issue", "ALT-9",
+        "--server", "https://jira.example.com",
         "--output", "json",
     ])
 
     plan = json.loads(capsys.readouterr().out)
-    assert fake_server.requests[0].url.startswith("http://jira.cubrid.com/")
+    assert fake_server.requests[0].url.startswith("https://jira.example.com/")
     assert all(
-        request["url"].startswith("http://jira.cubrid.com/")
+        request["url"].startswith("https://jira.example.com/")
         for request in plan["requests"]
     )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["convert-to-issue", "RND-9", "--server", "http://jira.cubrid.com"],
+        ["convert-to-subtask", "RND-9", "--to", "RND-1", "--server", "http://jira.cubrid.com"],
+        ["reparent", "RND-9", "--to", "RND-2", "--server", "http://jira.cubrid.com"],
+    ],
+)
+def test_convert_and_reparent_fail_closed_on_com_profile(
+    fake_server, capsys, argv
+):
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 1
+    assert "not yet supported" in capsys.readouterr().err
+    assert fake_server.requests == []
 
 
 def test_reparent_dry_run_records_six_steps(fake_server, capsys, tmp_path, monkeypatch):

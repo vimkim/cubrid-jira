@@ -74,6 +74,17 @@ def test_fields_does_not_import_urllib():
     )
 
 
+def test_profiles_and_defaults_are_pure():
+    for mod in ("profiles", "defaults"):
+        names = _imports_of(mod)
+        assert not any(n == "urllib" or n.startswith("urllib.") for n in names), (
+            f"cubrid_jira.{mod} must not import urllib; found: {sorted(names)}"
+        )
+        assert "subprocess" not in names, (
+            f"cubrid_jira.{mod} must not import subprocess; found: {sorted(names)}"
+        )
+
+
 def test_back_compat_shim_warns_and_reexports():
     import warnings
 

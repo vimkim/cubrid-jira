@@ -1,9 +1,18 @@
 """Credential resolution for CUBRID JIRA reads and writes.
 
 Resolution order (first hit wins):
-    1. CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD env vars
-    2. ~/.netrc entry for the JIRA host
-    3. Exit 1 with an instructive message (no interactive prompt)
+    - ``org`` profile (jira.cubrid.org):
+        1. CUBRID_JIRA_ORG_USER + CUBRID_JIRA_ORG_PASSWORD
+        2. CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD
+        3. ~/.netrc entry for jira.cubrid.org
+    - ``com`` profile (jira.cubrid.com):
+        1. CUBRID_JIRA_COM_USER + CUBRID_JIRA_COM_PASSWORD
+        2. ~/.netrc entry for jira.cubrid.com
+        3. CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD (only when
+           CUBRID_JIRA_ALLOW_GLOBAL_ENV=1)
+    - ``custom`` servers:
+        1. CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD
+        2. ~/.netrc entry for the host
 """
 
 from __future__ import annotations
@@ -14,6 +23,7 @@ import os
 import sys
 from urllib.parse import urlparse
 
+from cubrid_jira.profiles import profile_for_server
 from cubrid_jira.server import DEFAULT_SERVER
 
 
@@ -22,40 +32,57 @@ def _host_of(server: str) -> str:
     return host or "jira.cubrid.org"
 
 
+def _netrc_creds(host: str) -> tuple[str, str] | None:
+    try:
+        nrc = netrc.netrc()
+    except (FileNotFoundError, netrc.NetrcParseError):
+        return None
+    auth = nrc.authenticators(host)
+    if auth:
+        n_user, _, n_pw = auth
+        if n_user and n_pw:
+            return n_user, n_pw
+    return None
+
+
 @functools.lru_cache(maxsize=None)
 def resolve_credentials_optional(
     server: str = DEFAULT_SERVER,
 ) -> tuple[str, str] | None:
     """Resolve credentials without exiting when none are configured.
 
-    Same env → ~/.netrc lookup order as :func:`resolve_credentials`, but
-    returns ``None`` instead of exiting when nothing is found. The read path
-    uses this so it can authenticate when a credential is available and fall
-    back to an anonymous GET (public projects) when it is not.
-
-    Memoized per process: every read GET resolves credentials, and a
-    recursive walk would otherwise re-parse ``~/.netrc`` once per issue for a
-    value that cannot change mid-run. Tests reset via ``cache_clear()``.
+    Memoized per process; tests reset via ``cache_clear()``.
     """
+    profile = profile_for_server(server)
+    host = _host_of(server)
+
+    if profile.name == "com":
+        user = os.environ.get("CUBRID_JIRA_COM_USER")
+        pw = os.environ.get("CUBRID_JIRA_COM_PASSWORD")
+        if user and pw:
+            return user, pw
+        nrc_creds = _netrc_creds(host)
+        if nrc_creds is not None:
+            return nrc_creds
+        if os.environ.get("CUBRID_JIRA_ALLOW_GLOBAL_ENV") == "1":
+            g_user = os.environ.get("CUBRID_JIRA_USER")
+            g_pw = os.environ.get("CUBRID_JIRA_PASSWORD")
+            if g_user and g_pw:
+                return g_user, g_pw
+        return None
+
+    if profile.name == "org":
+        user = os.environ.get("CUBRID_JIRA_ORG_USER")
+        pw = os.environ.get("CUBRID_JIRA_ORG_PASSWORD")
+        if user and pw:
+            return user, pw
+
     user = os.environ.get("CUBRID_JIRA_USER")
     pw = os.environ.get("CUBRID_JIRA_PASSWORD")
     if user and pw:
         return user, pw
 
-    host = _host_of(server)
-    try:
-        nrc = netrc.netrc()
-    except (FileNotFoundError, netrc.NetrcParseError):
-        nrc = None
-
-    if nrc is not None:
-        auth = nrc.authenticators(host)
-        if auth:
-            n_user, _, n_pw = auth
-            if n_user and n_pw:
-                return n_user, n_pw
-
-    return None
+    return _netrc_creds(host)
 
 
 def resolve_credentials(server: str = DEFAULT_SERVER) -> tuple[str, str]:
@@ -63,12 +90,22 @@ def resolve_credentials(server: str = DEFAULT_SERVER) -> tuple[str, str]:
     if creds is not None:
         return creds
 
+    profile = profile_for_server(server)
     host = _host_of(server)
+    if profile.name == "com":
+        env_hint = (
+            "    export CUBRID_JIRA_COM_USER=<username>\n"
+            "    export CUBRID_JIRA_COM_PASSWORD=<password>\n"
+        )
+    else:
+        env_hint = (
+            "    export CUBRID_JIRA_USER=<username>\n"
+            "    export CUBRID_JIRA_PASSWORD=<password>\n"
+        )
     print(
         "Error: No CUBRID JIRA credentials found.\n"
         "  Set environment variables:\n"
-        "    export CUBRID_JIRA_USER=<username>\n"
-        "    export CUBRID_JIRA_PASSWORD=<password>\n"
+        f"{env_hint}"
         f"  OR add a ~/.netrc entry for {host}:\n"
         f"    machine {host}\n"
         "      login <username>\n"

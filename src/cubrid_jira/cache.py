@@ -86,6 +86,26 @@ def resolve_field_map_path(
     return resolve_cache_dir(cli_dir, server=server) / "field-map.json"
 
 
+def resolve_createmeta_path(
+    project: str,
+    cli_dir: str | None = None,
+    *,
+    server: str = DEFAULT_SERVER,
+) -> Path:
+    """Where per-project createmeta cache lives on disk."""
+    proj = project.strip().upper()
+    return resolve_cache_dir(cli_dir, server=server) / f"createmeta-{proj}.json"
+
+
+def resolve_backup_dir(
+    cli_dir: str | None = None,
+    *,
+    server: str = DEFAULT_SERVER,
+) -> Path:
+    """Where raw description backups before surgical edits are saved."""
+    return resolve_cache_dir(cli_dir, server=server) / "backups"
+
+
 def invalidate(key: str, directory: Path) -> int:
     """Delete cached files for ``key``. Returns number of files removed."""
     if not directory.exists():

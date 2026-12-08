@@ -96,7 +96,7 @@ def pytest_terminal_summary(terminalreporter) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _stub_credentials(monkeypatch, request):
+def _stub_credentials(monkeypatch, request, tmp_path_factory):
     """Make sure auth.resolve_credentials() never touches the user's real netrc.
 
     resolve_credentials_optional is memoized per process (one netrc parse per
@@ -110,6 +110,12 @@ def _stub_credentials(monkeypatch, request):
     if request.node.get_closest_marker("live") is None:
         monkeypatch.setenv("CUBRID_JIRA_USER", "testuser")
         monkeypatch.setenv("CUBRID_JIRA_PASSWORD", "testpw")
+        monkeypatch.setenv("CUBRID_JIRA_COM_USER", "testuser_com")
+        monkeypatch.setenv("CUBRID_JIRA_COM_PASSWORD", "testpw_com")
+        monkeypatch.setenv(
+            "CUBRID_JIRA_DEFAULTS",
+            str(tmp_path_factory.mktemp("defaults") / "nonexistent.toml"),
+        )
     yield
     resolve_credentials_optional.cache_clear()
 
