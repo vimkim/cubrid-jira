@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import re
 import sys
@@ -61,6 +62,11 @@ from cubrid_jira.http import (
     fetch_issue,
     parse_issue_key,
     search_issues,
+)
+from cubrid_jira.jeditor import (
+    JeditorConversionError,
+    detect_body_format,
+    markdown_to_jeditor_html,
 )
 from cubrid_jira.markdown import (
     MarkdownConversionError,
@@ -587,23 +593,44 @@ def _make_session(args) -> SessionClient:
     )
 
 
-def _convert_jira_body(text: str, input_format: str) -> str:
-    """Convert a body to Jira wiki markup with the inline-markup spacing fix."""
+def _target_body_format(args) -> str:
+    """Resolve effective write body format ('jira' or 'html') from flag + profile."""
+    explicit = getattr(args, "body_format", None)
+    if explicit in ("jira", "html"):
+        return explicit
+    return _active_profile(args).default_write_format
+
+
+def _convert_jira_body(
+    text: str,
+    input_format: str,
+    *,
+    target_format: str = "jira",
+) -> str:
+    """Convert a body to Jira wiki markup or JEditor HTML."""
+    if input_format == "html":
+        return text
     if input_format == "jira":
         return normalize_jira_inline_spacing(text)
     if input_format == "markdown":
+        if target_format == "html":
+            return markdown_to_jeditor_html(text)
         return markdown_to_jira_body(text)
     raise ValueError(f"unknown body input format: {input_format!r}")
 
 
-def _render_jira_body(text: str, input_format: str) -> str:
-    """Convert a write body, then refuse it if a ``{{ }}`` still touches a letter or digit.
-
-    The check is independent of the spacing fix, so a gap in the fix stops the
-    write instead of uploading markup that Jira renders literally.
-    """
-    body = _convert_jira_body(text, input_format)
-    check_inline_markup(body)
+def _render_jira_body(
+    text: str,
+    input_format: str,
+    *,
+    target_format: str = "jira",
+) -> str:
+    """Convert a write body, enforcing the inline-markup guard for Jira wiki only."""
+    body = _convert_jira_body(text, input_format, target_format=target_format)
+    if input_format == "jira" or (
+        input_format == "markdown" and target_format == "jira"
+    ):
+        check_inline_markup(body)
     return body
 
 
@@ -612,6 +639,7 @@ def _read_and_render_jira_body(
     input_format: str,
     *,
     allow_stdin: bool = False,
+    target_format: str = "jira",
 ) -> str:
     if allow_stdin and body_file == "-":
         text = sys.stdin.read()
@@ -619,8 +647,10 @@ def _read_and_render_jira_body(
         text = Path(body_file).read_text(encoding="utf-8", newline="")
 
     try:
-        return _render_jira_body(text, input_format)
-    except MarkdownConversionError as e:
+        return _render_jira_body(
+            text, input_format, target_format=target_format
+        )
+    except (MarkdownConversionError, JeditorConversionError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     except InlineMarkupError as e:
@@ -810,6 +840,42 @@ def cmd_search(args) -> None:
     _warn_if_opposing_project(key, profile)
     out_dir = resolve_cache_dir(args.dir, server=server)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    if getattr(args, "raw_description", False):
+        if getattr(args, "cache_only", False):
+            print("Error: --raw-description cannot be combined with --cache-only.",
+                  file=sys.stderr)
+            sys.exit(2)
+        _require_read_credentials_if_needed(args)
+        try:
+            data = fetch_issue(key, server=server)
+        except JiraError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(exit_code_for_http(e.code))
+        fields = data.get("fields") or {}
+        rendered_fields = data.get("renderedFields") or {}
+        raw_desc = fields.get("description") or ""
+        updated = fields.get("updated") or ""
+        fmt = detect_body_format(
+            raw_desc,
+            rendered_fields.get("description"),
+            read_mode=profile.read_body_mode,
+        )
+        digest = hashlib.sha256(raw_desc.encode("utf-8")).hexdigest()
+        if _output_format(args) == "json":
+            print(json.dumps({
+                "key": key,
+                "updated": updated,
+                "format": fmt,
+                "sha256": digest,
+                "description": raw_desc,
+            }, ensure_ascii=False))
+        else:
+            print(f"# {key} updated={updated} format={fmt} sha256={digest}", file=sys.stderr)
+            sys.stdout.write(raw_desc)
+            if raw_desc and not raw_desc.endswith("\n"):
+                sys.stdout.write("\n")
+        return
 
     if getattr(args, "cache_only", False):
         cached = _find_cached(key, out_dir)
@@ -1055,6 +1121,7 @@ def cmd_create(args) -> None:
         description = _read_and_render_jira_body(
             args.description_file,
             args.input_format,
+            target_format=_target_body_format(args),
         )
 
     client = _make_client(args)
@@ -1286,9 +1353,11 @@ def cmd_create(args) -> None:
 
 def cmd_comment(args) -> None:
     key = parse_issue_key(args.issue)
+    _warn_if_opposing_project(key, _active_profile(args))
     body_text = _read_and_render_jira_body(
         args.body_file,
         args.input_format,
+        target_format=_target_body_format(args),
     )
 
     client = _make_client(args)
@@ -1353,6 +1422,7 @@ def _contact_dicts(contacts, **location) -> list[dict]:
 def _lint_file(args) -> None:
     target = args.issue
     input_format = args.input_format or "markdown"
+    target_format = _target_body_format(args)
     try:
         if target == "-":
             text = sys.stdin.read()
@@ -1363,10 +1433,31 @@ def _lint_file(args) -> None:
         sys.exit(1)
 
     try:
-        body = _convert_jira_body(text, input_format)
-    except MarkdownConversionError as e:
+        body = _convert_jira_body(text, input_format, target_format=target_format)
+    except (MarkdownConversionError, JeditorConversionError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
+
+    if input_format == "html" or (
+        input_format == "markdown" and target_format == "html"
+    ):
+        if _output_format(args) == "json":
+            out_skip: dict = {
+                "target": target,
+                "kind": "file",
+                "ok": True,
+                "skipped": "html target",
+                "problems": [],
+            }
+            if args.fix:
+                out_skip["body"] = body
+            print(json.dumps(out_skip, ensure_ascii=False))
+        else:
+            if args.fix:
+                sys.stdout.write(body)
+            report = sys.stderr if args.fix else sys.stdout
+            print(f"{target}: ok (skipped: html target)", file=report)
+        sys.exit(0)
 
     contacts = find_markup_contacts(body)
     if _output_format(args) == "json":
@@ -1406,11 +1497,20 @@ def _lint_issue(args) -> None:
         sys.exit(2)
 
     _require_read_credentials_if_needed(args)
+    profile = _active_profile(args)
     key = parse_issue_key(args.issue)
-    _warn_if_opposing_project(key, _active_profile(args))
-    fields = (fetch_issue(key, server=args.server) or {}).get("fields") or {}
+    _warn_if_opposing_project(key, profile)
+    data = fetch_issue(key, server=args.server) or {}
+    fields = data.get("fields") or {}
+    rendered_fields = data.get("renderedFields") or {}
     comment_block = fields.get("comment") or {}
     comments = comment_block.get("comments") or []
+    rendered_comments = ((rendered_fields.get("comment") or {}).get("comments")) or []
+    rendered_by_id = {
+        str(rc["id"]): rc.get("body")
+        for rc in rendered_comments
+        if isinstance(rc, dict) and rc.get("id") is not None
+    }
     total = comment_block.get("total", len(comments))
     if total > len(comments):
         print(
@@ -1419,12 +1519,39 @@ def _lint_issue(args) -> None:
             file=sys.stderr,
         )
 
-    description_contacts = find_markup_contacts(
-        fields.get("description") or ""
+    raw_desc = fields.get("description") or ""
+    desc_fmt = detect_body_format(
+        raw_desc,
+        rendered_fields.get("description"),
+        read_mode=profile.read_body_mode,
     )
+    skipped_html = 0
+    if desc_fmt == "html":
+        description_contacts = []
+        skipped_html += 1
+    else:
+        description_contacts = find_markup_contacts(raw_desc)
+
     broken_comments = []
-    for c in comments:
-        contacts = find_markup_contacts(c.get("body") or "")
+    checked_comments = 0
+    for idx, c in enumerate(comments):
+        raw_cbody = c.get("body") or ""
+        cid = c.get("id")
+        rendered_cbody = rendered_by_id.get(str(cid)) if cid is not None else None
+        if rendered_cbody is None and idx < len(rendered_comments):
+            rc = rendered_comments[idx]
+            if isinstance(rc, dict):
+                rendered_cbody = rc.get("body")
+        c_fmt = detect_body_format(
+            raw_cbody,
+            rendered_cbody,
+            read_mode=profile.read_body_mode,
+        )
+        if c_fmt == "html":
+            skipped_html += 1
+            continue
+        checked_comments += 1
+        contacts = find_markup_contacts(raw_cbody)
         if contacts:
             broken_comments.append((c, contacts))
 
@@ -1435,15 +1562,18 @@ def _lint_issue(args) -> None:
         )
 
     if _output_format(args) == "json":
+        checked_obj: dict[str, object] = {
+            "description": desc_fmt != "html",
+            "comments": checked_comments,
+            "comments_total": total,
+        }
+        if skipped_html:
+            checked_obj["skipped_html"] = skipped_html
         print(json.dumps({
             "target": key,
             "kind": "issue",
             "ok": not problems,
-            "checked": {
-                "description": True,
-                "comments": len(comments),
-                "comments_total": total,
-            },
+            "checked": checked_obj,
             "problems": problems,
         }, ensure_ascii=False))
         sys.exit(1 if problems else 0)
@@ -1464,8 +1594,9 @@ def _lint_issue(args) -> None:
         print(format_contacts(contacts))
 
     broken = len(broken_comments) + (1 if description_contacts else 0)
+    desc_label = "description (skipped html)" if desc_fmt == "html" else "description"
     print(
-        f"{key}: checked description and {len(comments)} comments; "
+        f"{key}: checked {desc_label} and {checked_comments} comments; "
         f"{broken} with problems"
     )
     if broken:
@@ -1531,10 +1662,12 @@ def cmd_comment_list(args) -> None:
 
 def cmd_comment_update(args) -> None:
     key = parse_issue_key(args.issue)
+    _warn_if_opposing_project(key, _active_profile(args))
     body_text = _read_and_render_jira_body(
         args.body_file,
         args.input_format,
         allow_stdin=True,
+        target_format=_target_body_format(args),
     )
 
     client = _make_client(args)
@@ -1994,6 +2127,7 @@ def cmd_update(args) -> None:
             args.description_file,
             args.input_format,
             allow_stdin=True,
+            target_format=_target_body_format(args),
         )
 
     try:
@@ -2718,11 +2852,23 @@ def _add_body_input_flag(p: argparse.ArgumentParser, target: str) -> None:
     p.add_argument(
         "--from",
         dest="input_format",
-        choices=("markdown", "jira"),
+        choices=("markdown", "html", "jira"),
         default="markdown",
         help=(
-            f"Input format for {target}: markdown converts to Jira wiki markup "
-            "(default); jira sends raw Jira wiki markup with inline-markup spacing fixes."
+            f"Input format for {target}: markdown converts to the server's "
+            "default body format (Jira wiki on .org, JEditor HTML on .com); "
+            "html sends raw JEditor HTML; jira sends raw Jira wiki markup "
+            "with inline-markup spacing fixes."
+        ),
+    )
+    p.add_argument(
+        "--body-format",
+        dest="body_format",
+        choices=("auto", "jira", "html"),
+        default="auto",
+        help=(
+            "Target body format when --from markdown is used "
+            "(auto=server profile default)."
         ),
     )
 
@@ -2770,6 +2916,19 @@ def _build_parser(
     search_freshness.add_argument(
         "--cache-only", "--offline", action="store_true", dest="cache_only",
         help="Read cached markdown without contacting JIRA.",
+    )
+    p_search.add_argument(
+        "--raw-description", "--raw-body",
+        action="store_true",
+        dest="raw_description",
+        help="Fetch live and print the raw stored description untouched "
+             "(useful for inspecting JEditor HTML or extracting surgical-edit snippets).",
+    )
+    p_search.add_argument(
+        "--output",
+        choices=("text", "json"),
+        default="text",
+        help="Output format for --raw-description (default: text).",
     )
     p_search.set_defaults(func=cmd_search)
 
@@ -2900,10 +3059,15 @@ def _build_parser(
         help="Body file ('-' for stdin), issue key, or browse URL.",
     )
     p_lint.add_argument(
-        "--from", dest="input_format", choices=("markdown", "jira"),
+        "--from", dest="input_format", choices=("markdown", "html", "jira"),
         default=None,
         help="File targets only: input format, converted as a write would "
              "convert it (default: markdown).",
+    )
+    p_lint.add_argument(
+        "--body-format", dest="body_format", choices=("auto", "jira", "html"),
+        default="auto",
+        help="File targets only: target body format when --from markdown.",
     )
     p_lint.add_argument(
         "--fix", action="store_true",

@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 
+from cubrid_jira.jeditor import detect_body_format, html_to_markdown
 from cubrid_jira.profiles import profile_for_server
 from cubrid_jira.server import DEFAULT_SERVER, normalize_server
 from cubrid_jira.spacing import normalize_jira_inline_spacing
@@ -745,18 +746,47 @@ def format_issue_markdown(data: dict, *, server: str = DEFAULT_SERVER) -> str:
     lines.append(f"| Created | {created} |")
     lines.append(f"| Updated | {updated} |")
 
+    rendered_fields = data.get("renderedFields") or {}
+
     desc = fields.get("description") or ""
     if desc:
+        desc_fmt = detect_body_format(
+            desc,
+            rendered_fields.get("description"),
+            read_mode=profile.read_body_mode,
+        )
         lines.append("\n## Description\n")
-        lines.append(jira_to_markdown(desc))
+        lines.append(html_to_markdown(desc) if desc_fmt == "html" else jira_to_markdown(desc))
 
     comments = fields.get("comment", {}).get("comments", [])
+    rendered_comments = ((rendered_fields.get("comment") or {}).get("comments")) or []
+    rendered_by_id = {
+        str(rc["id"]): rc.get("body")
+        for rc in rendered_comments
+        if isinstance(rc, dict) and rc.get("id") is not None
+    }
     if comments:
         lines.append(f"\n## Comments ({len(comments)} total)\n")
-        for c in comments:
+        for idx, c in enumerate(comments):
             author = (c.get("author") or {}).get("displayName", "?")
             date = (c.get("created") or "")[:10]
-            body = jira_to_markdown(c.get("body") or "")
+            raw_cbody = c.get("body") or ""
+            cid = c.get("id")
+            rendered_cbody = rendered_by_id.get(str(cid)) if cid is not None else None
+            if rendered_cbody is None and idx < len(rendered_comments):
+                rc = rendered_comments[idx]
+                if isinstance(rc, dict):
+                    rendered_cbody = rc.get("body")
+            c_fmt = detect_body_format(
+                raw_cbody,
+                rendered_cbody,
+                read_mode=profile.read_body_mode,
+            )
+            body = (
+                html_to_markdown(raw_cbody)
+                if c_fmt == "html"
+                else jira_to_markdown(raw_cbody)
+            )
             lines.append(f"### {author} — {date}\n")
             lines.append(body)
             lines.append("")

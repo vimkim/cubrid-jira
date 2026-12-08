@@ -34,10 +34,11 @@ def _imports_of(module: str) -> set[str]:
 
 
 def test_markdown_does_not_import_urllib():
-    names = _imports_of("markdown")
-    assert not any(n == "urllib" or n.startswith("urllib.") for n in names), (
-        f"cubrid_jira.markdown must not import urllib; found: {sorted(names)}"
-    )
+    for mod in ("markdown", "jeditor"):
+        names = _imports_of(mod)
+        assert not any(n == "urllib" or n.startswith("urllib.") for n in names), (
+            f"cubrid_jira.{mod} must not import urllib; found: {sorted(names)}"
+        )
 
 
 def test_http_does_not_import_subprocess():
