@@ -62,6 +62,7 @@ def test_create_dry_run_does_not_send(fake_server, tmp_path, capsys, monkeypatch
         "--type", "Bug",
         "--summary", "the title",
         "--priority", "Major",
+        "--no-createmeta",
     ])
     assert fake_server.requests == []
     out = capsys.readouterr()
@@ -86,7 +87,7 @@ def test_create_priority_dry_run_json_plans_post_then_put(fake_server, tmp_path,
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     main([
         "create", "--project", "CBRD", "--type", "Task", "--summary", "t",
-        "--priority", "Minor", "--link-relates", "CBRD-1", "--output", "json",
+        "--priority", "Minor", "--link-relates", "CBRD-1", "--no-createmeta", "--output", "json",
     ])
     assert fake_server.requests == []
     reqs = json.loads(capsys.readouterr().out)["requests"]
@@ -111,7 +112,7 @@ def test_create_priority_live_posts_without_priority_then_puts(
     )
     main([
         "create", "--project", "CBRD", "--type", "Task", "--summary", "t",
-        "--priority", "Minor", "--yes", "--output", "json",
+        "--priority", "Minor", "--no-createmeta", "--yes", "--output", "json",
     ])
     reqs = fake_server.requests
     assert [r.method for r in reqs[:2]] == ["POST", "PUT"]
@@ -133,7 +134,7 @@ def test_create_priority_put_failure_keeps_key_and_exits_nonzero(
         main([
             "create", "--project", "CBRD", "--type", "Task", "--summary", "t",
             "--priority", "Minor", "--link-relates", "CBRD-1",
-            "--yes", "--output", "json",
+            "--no-createmeta", "--yes", "--output", "json",
         ])
     assert exc.value.code == 5
     out = capsys.readouterr()
@@ -154,7 +155,7 @@ def test_create_first_link_failure_reports_key_and_repair_commands(
     with pytest.raises(SystemExit) as exc:
         main([
             "create", "--project", "CBRD", "--type", "Task", "--summary", "t",
-            "--link-relates", "CBRD-1", "--link-blocks", "CBRD-2", "--yes",
+            "--link-relates", "CBRD-1", "--link-blocks", "CBRD-2", "--no-createmeta", "--yes",
         ])
     assert exc.value.code == 5
     err = capsys.readouterr().err
@@ -187,7 +188,7 @@ def test_create_second_link_failure_json_keeps_key_and_lists_links(
         main([
             "create", "--project", "CBRD", "--type", "Task", "--summary", "t",
             "--link-relates", "CBRD-1", "--link-blocks", "CBRD-2", "--link-blocks", "CBRD-3",
-            "--yes", "--output", "json",
+            "--no-createmeta", "--yes", "--output", "json",
         ])
     assert exc.value.code == 5
     out = capsys.readouterr()
@@ -211,7 +212,7 @@ def test_create_without_priority_sends_no_put(fake_server, tmp_path, capsys, mon
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     main([
         "create", "--project", "CBRD", "--type", "Task", "--summary", "t",
-        "--output", "json",
+        "--no-createmeta", "--output", "json",
     ])
     reqs = json.loads(capsys.readouterr().out)["requests"]
     assert [r["method"] for r in reqs] == ["POST"]
@@ -228,7 +229,7 @@ def test_create_subtask_dry_run_records_parent_without_field_lookup(
     main([
         "create", "--project", "CBRD", "--type", "Sub-task",
         "--parent", "CBRD-27193", "--summary", "CLI parent dry-run reproduction",
-        "--output", "json", *write_flags,
+        "--no-createmeta", "--output", "json", *write_flags,
     ])
 
     assert json.loads(capsys.readouterr().out) == {
@@ -287,7 +288,7 @@ def test_create_subtask_rejects_conflicting_field_parent_without_mutation(
         main([
             "create", "--project", "CBRD", "--type", "Sub-task",
             "--parent", "CBRD-1", "--summary", "x",
-            "--field", 'Parent={"key":"CBRD-2"}', "--output", "json", *write_flags,
+            "--field", 'Parent={"key":"CBRD-2"}', "--no-createmeta", "--output", "json", *write_flags,
         ])
 
     assert exc.value.code == 1
@@ -329,7 +330,7 @@ def test_create_subtask_live_posts_parent_and_invalidates_selected_server_cache(
         "create", "--project", "RND", "--type", "Sub-task",
         "--parent", "RND-27193", "--summary", "child",
         "--field", 'QA Scenario={"value":"Required"}',
-        "--server", "http://jira.cubrid.com", "--output", "json",
+        "--server", "http://jira.cubrid.com", "--no-createmeta", "--output", "json",
     ]
     main(argv)
     plan = json.loads(capsys.readouterr().out)
@@ -368,7 +369,7 @@ def test_create_subtask_rejected_post_keeps_parent_cache(
     with pytest.raises(SystemExit) as exc:
         main([
             "create", "--project", "CBRD", "--type", "Sub-task",
-            "--parent", "CBRD-27193", "--summary", "x", "--yes", "--output", "json",
+            "--parent", "CBRD-27193", "--summary", "x", "--no-createmeta", "--yes", "--output", "json",
         ])
 
     assert exc.value.code == 5
@@ -388,7 +389,7 @@ def test_create_subtask_success_invalidates_parent_despite_followup_failure(
     fake_server.route("POST", "/rest/api/2/issue", response=response)
     argv = [
         "create", "--project", "CBRD", "--type", "Sub-task",
-        "--parent", "CBRD-27193", "--summary", "x", "--yes", "--output", "json",
+        "--parent", "CBRD-27193", "--summary", "x", "--no-createmeta", "--yes", "--output", "json",
     ]
     if failure == "link":
         fake_server.route("POST", "/rest/api/2/issueLink", raise_=make_http_error(400))
@@ -426,7 +427,7 @@ def test_create_live_posts_and_caches(fake_server, tmp_path, monkeypatch):
     main([
         "create",
         "--project", "CBRD", "--type", "Bug", "--summary", "hello",
-        "--yes",
+        "--no-createmeta", "--yes",
     ])
     # POST then GET.
     methods_paths = [(r.method, r.url) for r in fake_server.requests]
@@ -453,7 +454,7 @@ def test_create_refreshes_selected_server_and_isolates_its_cache(
 
     main([
         "create", "--project", "RND", "--type", "Bug", "--summary", "hello",
-        "--server", "http://jira.cubrid.com", "--yes",
+        "--server", "http://jira.cubrid.com", "--no-createmeta", "--yes",
     ])
 
     assert all(
@@ -482,6 +483,7 @@ def test_create_description_spaces_jira_markup_next_to_korean(
         "--project", "CBRD", "--type", "Bug", "--summary", "hello",
         "--description-file", str(body_file),
         "--from", "jira",
+        "--no-createmeta",
         "--yes",
     ])
 
@@ -514,6 +516,7 @@ def test_create_description_defaults_to_markdown_conversion(
         "create",
         "--project", "CBRD", "--type", "Bug", "--summary", "hello",
         "--description-file", str(body_file),
+        "--no-createmeta",
         "--yes",
     ])
 
@@ -531,6 +534,7 @@ def test_create_with_links_dry_run_uses_placeholder(fake_server, capsys, tmp_pat
         "--project", "CBRD", "--type", "Bug", "--summary", "x",
         "--link-relates", "CBRD-1",
         "--link-blocks", "CBRD-2",
+        "--no-createmeta",
     ])
     out = capsys.readouterr()
     # All three bodies print to stdout in dry-run mode.
@@ -1324,6 +1328,7 @@ def test_create_with_raw_customfield_id_skips_lookup(
         "create",
         "--project", "CBRD", "--type", "Bug", "--summary", "x",
         "--field", "customfield_210565=N/A",
+        "--no-createmeta",
     ])
     # No requests at all in dry-run.
     assert fake_server.requests == []
@@ -1349,6 +1354,7 @@ def test_create_with_field_name_fetches_and_caches_map(
         "create",
         "--project", "CBRD", "--type", "Bug", "--summary", "x",
         "--field", "QA Scenario=Not applicable; analysis ticket",
+        "--no-createmeta",
     ])
     # GET happened (always-execute even in dry-run); no POST yet.
     methods = [r.method for r in fake_server.requests]
@@ -1380,6 +1386,7 @@ def test_create_with_field_name_isolates_alternate_server_map(
         "create", "--project", "RND", "--type", "Bug", "--summary", "x",
         "--field", "QA Scenario=alternate",
         "--server", "http://jira.cubrid.com",
+        "--no-createmeta",
     ])
 
     assert fake_server.requests[0].url == "http://jira.cubrid.com/rest/api/2/field"
@@ -1403,6 +1410,7 @@ def test_create_with_field_name_uses_cache_on_second_call(
         "create",
         "--project", "CBRD", "--type", "Bug", "--summary", "x",
         "--field", "QA Scenario=cached value",
+        "--no-createmeta",
     ])
     # No /rest/api/2/field GET because the cache hit covered every name.
     assert fake_server.requests == []
@@ -1424,6 +1432,7 @@ def test_create_field_ambiguous_name_errors(
             "create",
             "--project", "CBRD", "--type", "Bug", "--summary", "x",
             "--field", "QA Scenario=val",
+            "--no-createmeta",
         ])
     assert exc.value.code == 1
     err = capsys.readouterr().err
@@ -1444,6 +1453,7 @@ def test_create_field_unknown_name_errors(
             "create",
             "--project", "CBRD", "--type", "Bug", "--summary", "x",
             "--field", "QA Scenario=val",
+            "--no-createmeta",
         ])
     assert exc.value.code == 1
     err = capsys.readouterr().err
@@ -1470,6 +1480,7 @@ def test_create_field_repeatable(fake_server, tmp_path, monkeypatch, capsys):
         "--project", "CBRD", "--type", "Bug", "--summary", "x",
         "--field", "customfield_1=a",
         "--field", "customfield_2=b",
+        "--no-createmeta",
     ])
     body = json.loads(capsys.readouterr().out)
     assert body["fields"]["customfield_1"] == "a"
@@ -1495,6 +1506,7 @@ def test_create_live_with_field_sends_resolved_payload(
         "create",
         "--project", "CBRD", "--type", "Bug", "--summary", "x",
         "--field", "QA Scenario=actual qa text",
+        "--no-createmeta",
         "--yes",
     ])
     post = next(r for r in fake_server.requests if r.method == "POST")
@@ -1564,6 +1576,7 @@ def test_create_field_json_value_is_decoded_for_select(
         "create",
         "--project", "CBRD", "--type", "Task", "--summary", "x",
         "--field", 'QA Scenario={"value":"Not Required"}',
+        "--no-createmeta",
         "--yes",
     ])
     post = next(r for r in fake_server.requests if r.method == "POST")
@@ -1627,6 +1640,7 @@ def test_create_correct_error_requires_affects_version_for_cbrd(
             "--project", "CBRD",
             "--type", "Correct Error",
             "--summary", "missing affects version",
+            "--no-createmeta",
             *(["--yes"] if live else []),
         ])
     assert exc.value.code == 1
@@ -1646,6 +1660,7 @@ def test_create_correct_error_exempts_apis_and_tools_from_affects_version(
         "--project", project,
         "--type", "Correct Error",
         "--summary", "latest release only",
+        "--no-createmeta",
     ])
     body = json.loads(capsys.readouterr().out)
     assert "versions" not in body["fields"]
@@ -1660,6 +1675,7 @@ def test_create_task_without_affects_version_succeeds(
         "--project", "CBRD",
         "--type", "Task",
         "--summary", "non-bug task",
+        "--no-createmeta",
     ])
     body = json.loads(capsys.readouterr().out)
     assert "versions" not in body["fields"]
@@ -1676,6 +1692,7 @@ def test_create_correct_error_normalizes_11_5_to_guava(
         "--summary", "11.5 crash",
         "--affects-version", "11.5",
         "--affects-version", "guava",
+        "--no-createmeta",
     ])
     out = capsys.readouterr()
     assert "normalized Affects Version '11.5' -> 'guava'" in out.err
@@ -1696,6 +1713,7 @@ def test_create_correct_error_accepts_field_affects_versions_and_rejects_conflic
         "--type", "Correct Error",
         "--summary", "via --field",
         "--field", 'Affects Version/s=[{"name":"guava"}]',
+        "--no-createmeta",
     ])
     body = json.loads(capsys.readouterr().out)
     assert body["fields"]["versions"] == [{"name": "guava"}]
@@ -1708,6 +1726,7 @@ def test_create_correct_error_accepts_field_affects_versions_and_rejects_conflic
             "--summary", "conflict",
             "--affects-version", "guava",
             "--field", 'Affects Version/s=[{"name":"guava"}]',
+            "--no-createmeta",
         ])
     assert exc.value.code == 1
     assert "conflicts with --affects-version" in capsys.readouterr().err
@@ -1827,6 +1846,7 @@ def test_create_affects_later_versions_valid_cbrd(
         "--summary", "since 11.3",
         "--affects-version", "11.3",
         "--affects-later-versions",
+        "--no-createmeta",
     ])
     out = capsys.readouterr()
     assert "auto-expand Affects Version/s on save to: 11.3, 11.4, guava" in out.err
@@ -1848,6 +1868,7 @@ def test_create_affects_later_versions_rejects_non_cbrd(
             "--summary", "non-cbrd",
             "--affects-version", "11.3",
             "--affects-later-versions",
+            "--no-createmeta",
         ])
     assert exc.value.code == 1
     assert fake_server.requests == []
@@ -1867,6 +1888,7 @@ def test_create_affects_later_versions_rejects_invalid_starting_versions(
             "--summary", "bad start",
             "--affects-version", version,
             "--affects-later-versions",
+            "--no-createmeta",
         ])
     assert exc.value.code == 1
     assert fake_server.requests == []
@@ -1886,6 +1908,7 @@ def test_create_affects_later_versions_rejects_field_conflict(
             "--affects-version", "11.3",
             "--affects-later-versions",
             "--field", 'customfield_214134=[{"value":"Yes"}]',
+            "--no-createmeta",
         ])
     assert exc.value.code == 1
     assert "conflicts with --affects-later-versions" in capsys.readouterr().err

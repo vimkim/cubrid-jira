@@ -76,7 +76,7 @@ def test_fields_does_not_import_urllib():
 
 
 def test_profiles_and_defaults_are_pure():
-    for mod in ("profiles", "defaults", "patch"):
+    for mod in ("profiles", "defaults", "patch", "meta"):
         names = _imports_of(mod)
         assert not any(n == "urllib" or n.startswith("urllib.") for n in names), (
             f"cubrid_jira.{mod} must not import urllib; found: {sorted(names)}"

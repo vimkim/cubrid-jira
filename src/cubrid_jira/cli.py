@@ -76,6 +76,15 @@ from cubrid_jira.markdown import (
     format_search_results_markdown,
     markdown_to_jira_body,
 )
+from cubrid_jira.meta import (
+    CreateMetaError,
+    extract_project_meta,
+    load_createmeta_cache,
+    priority_on_create_screen,
+    resolve_issue_type,
+    save_createmeta_cache,
+    validate_create_fields,
+)
 from cubrid_jira.patch import (
     PatchError,
     apply_replacements,
@@ -264,6 +273,7 @@ def build_create_payload(
     issue_type: str,
     summary: str,
     *,
+    issue_type_id: str | None = None,
     parent: str | None = None,
     description: str | None = None,
     priority: str | None = None,
@@ -274,10 +284,13 @@ def build_create_payload(
     affects_later_versions: bool = False,
     custom_fields: dict[str, object] | None = None,
 ) -> dict:
+    issuetype_obj = (
+        {"id": issue_type_id} if issue_type_id is not None else {"name": issue_type}
+    )
     fields: dict = {
         "project": {"key": project},
         "summary": summary,
-        "issuetype": {"name": issue_type},
+        "issuetype": issuetype_obj,
     }
     if parent is not None:
         fields["parent"] = {"key": parent}
@@ -1115,10 +1128,34 @@ def _exit_after_partial_create(args, client, resp, err, *, failed, fix, error_fi
     sys.exit(code)
 
 
+def _fetch_or_load_createmeta(
+    args,
+    client: JiraClient,
+    project: str,
+) -> dict:
+    project_upper = project.strip().upper()
+    meta_path = resolve_createmeta_path(
+        project_upper, getattr(args, "dir", None), server=args.server
+    )
+    if not getattr(args, "refresh_meta", False):
+        cached = load_createmeta_cache(meta_path)
+        if cached is not None:
+            return cached
+    raw = client.request(
+        "GET",
+        f"/rest/api/2/issue/createmeta?projectKeys={project_upper}"
+        "&expand=projects.issuetypes.fields",
+    ) or {}
+    project_meta = extract_project_meta(raw, project_upper)
+    save_createmeta_cache(meta_path, project_meta)
+    return project_meta
+
+
 def cmd_create(args) -> None:
     profile = _active_profile(args)
     _warn_if_opposing_project(args.project, profile)
 
+    no_createmeta = bool(getattr(args, "no_createmeta", False))
     if args.type.casefold() in ("sub-task", "부작업") and args.parent is None:
         print("Error: --type Sub-task requires --parent KEY, e.g. --parent CBRD-27193.",
               file=sys.stderr)
@@ -1209,10 +1246,33 @@ def cmd_create(args) -> None:
         sys.exit(1)
 
     project_upper = args.project.strip().upper()
+    issuetype_meta: dict | None = None
+    inline_priority = False
+    if no_createmeta:
+        print(
+            "Note: --no-createmeta set; skipping createmeta validation.",
+            file=sys.stderr,
+        )
+    else:
+        try:
+            project_meta = _fetch_or_load_createmeta(args, client, project_upper)
+            issuetype_meta = resolve_issue_type(
+                project_meta, args.type, aliases=profile.issuetype_aliases
+            )
+        except CreateMetaError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+        inline_priority = priority_on_create_screen(issuetype_meta)
+
+    resolved_type_name = (
+        str(issuetype_meta.get("name") or args.type)
+        if issuetype_meta is not None
+        else args.type
+    )
     if (
         profile.cbrd_policies
         and project_upper in AFFECTS_VERSION_REQUIRED_PROJECTS
-        and args.type.strip().casefold() == AFFECTS_VERSION_REQUIRED_TYPE
+        and resolved_type_name.strip().casefold() == AFFECTS_VERSION_REQUIRED_TYPE
     ):
         has_versions = bool(affects_versions) or bool(custom.get("versions"))
         if not has_versions:
@@ -1254,11 +1314,15 @@ def cmd_create(args) -> None:
     payload = build_create_payload(
         project=args.project,
         issue_type=args.type,
+        issue_type_id=(
+            str(issuetype_meta["id"])
+            if issuetype_meta is not None and issuetype_meta.get("id") is not None
+            else None
+        ),
         summary=args.summary,
         parent=args.parent,
         description=description,
-        # Priority is not on CBRD's create screen (POST returns 400), but
-        # it is on the edit screen; it is sent as a follow-up PUT below.
+        priority=eff_priority if inline_priority else None,
         assignee=eff_assignee,
         labels=eff_labels,
         components=eff_components,
@@ -1266,6 +1330,17 @@ def cmd_create(args) -> None:
         affects_later_versions=args.affects_later_versions,
         custom_fields=custom,
     )
+
+    if issuetype_meta is not None:
+        meta_errors, meta_warnings = validate_create_fields(
+            issuetype_meta, payload["fields"]
+        )
+        for w in meta_warnings:
+            print(w, file=sys.stderr)
+        if meta_errors:
+            for err_msg in meta_errors:
+                print(f"Error: {err_msg}", file=sys.stderr)
+            sys.exit(1)
 
     link_specs: list[tuple[str, str]] = []
     for k in args.link_relates or []:
@@ -1278,7 +1353,7 @@ def cmd_create(args) -> None:
     if args.parent is not None and not _is_dry_run(args):
         invalidate(args.parent, resolve_cache_dir(args.dir, server=args.server))
 
-    if eff_priority and (new_key or _is_dry_run(args)):
+    if eff_priority and not inline_priority and (new_key or _is_dry_run(args)):
         target = new_key or "<new-issue-key>"
         try:
             client.request(
@@ -1316,11 +1391,17 @@ def cmd_create(args) -> None:
                 links_created=link_specs[:i], links_unsent=link_specs[i:],
             )
 
-    dry_extra: dict | None = (
-        {"defaults_applied": defaults_applied} if defaults_applied else None
-    )
+    dry_extra: dict[str, object] = {}
+    if defaults_applied:
+        dry_extra["defaults_applied"] = defaults_applied
+    if issuetype_meta is not None:
+        dry_extra["resolved_issuetype"] = {
+            "id": str(issuetype_meta.get("id", "")),
+            "name": issuetype_meta.get("name"),
+            "subtask": bool(issuetype_meta.get("subtask")),
+        }
     if _is_dry_run(args):
-        _emit(args, client, None, dry_run_extra=dry_extra)
+        _emit(args, client, None, dry_run_extra=dry_extra or None)
         return
 
     live_result: dict | None = None
@@ -3268,6 +3349,14 @@ def _build_parser(
     p_create.add_argument(
         "--no-defaults", action="store_true",
         help="Ignore ~/.config/cubrid-jira/defaults.toml ($CUBRID_JIRA_DEFAULTS).",
+    )
+    p_create.add_argument(
+        "--refresh-meta", action="store_true",
+        help="Force refresh of cached createmeta-<PROJECT>.json before validating.",
+    )
+    p_create.add_argument(
+        "--no-createmeta", action="store_true",
+        help="Skip createmeta dry-run validation (offline/legacy fallback).",
     )
     _add_field_flag(p_create)
     _add_body_input_flag(p_create, "--description-file")

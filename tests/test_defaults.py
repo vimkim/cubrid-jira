@@ -54,6 +54,7 @@ fields = { customfield_10012 = "None", customfield_10099 = "extra" }
         "--summary", "test defaults",
         "--label", "oom",
         "--field", "customfield_10099=override",
+        "--no-createmeta",
         "--output", "json",
     ])
 
@@ -90,6 +91,7 @@ fields = { customfield_10012 = "None" }
         "--type", "Task",
         "--summary", "skip defaults",
         "--no-defaults",
+        "--no-createmeta",
         "--output", "json",
     ])
 

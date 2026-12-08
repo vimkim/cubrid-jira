@@ -43,6 +43,7 @@ def test_create_dry_run_json_captures_plan(fake_server, tmp_path, monkeypatch, c
         "--project", "CBRD", "--type", "Bug", "--summary", "x",
         "--link-relates", "CBRD-1",
         "--link-blocks", "CBRD-2",
+        "--no-createmeta",
         "--output", "json",
     ])
     plan = _sole_stdout_json(capsys)
@@ -128,6 +129,7 @@ def test_create_live_json_shape(fake_server, tmp_path, monkeypatch, capsys):
     main([
         "create",
         "--project", "CBRD", "--type", "Bug", "--summary", "hi",
+        "--no-createmeta",
         "--yes", "--output", "json",
     ])
     result = _sole_stdout_json(capsys)

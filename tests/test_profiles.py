@@ -175,6 +175,7 @@ def test_cbrd_policies_do_not_leak_to_com_profile(fake_server, capsys):
         "--project", "RND",
         "--type", "Correct Error",
         "--summary", "RND bug",
+        "--no-createmeta",
         "--output", "json",
     ])
     plan = json.loads(capsys.readouterr().out)
