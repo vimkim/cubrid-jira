@@ -22,7 +22,9 @@ from __future__ import annotations
 import argparse
 import datetime
 import difflib
+import fnmatch
 import hashlib
+import html as html_lib
 import json
 import os
 import re
@@ -1037,6 +1039,12 @@ def cmd_attachment(args) -> None:
 
     issues = result.get("issues") or []
     atts = ((issues[0].get("fields") or {}).get("attachment") if issues else None) or []
+    file_filter = getattr(args, "filter", None)
+    if file_filter:
+        atts = [
+            a for a in atts
+            if fnmatch.fnmatch(str(a.get("filename") or ""), file_filter)
+        ]
     output = _output_format(args)
 
     if args.list:
@@ -1091,6 +1099,110 @@ def cmd_attachment(args) -> None:
         manifest.append(entry)
 
     _print_attachment_manifest(key, manifest, output, out_dir=out_dir if atts else None)
+
+
+# --------------------------------------------------------------------------- #
+# attachment-upload
+# --------------------------------------------------------------------------- #
+
+def cmd_attachment_upload(args) -> None:
+    profile = _active_profile(args)
+    key = parse_issue_key(args.issue)
+    _warn_if_opposing_project(key, profile)
+
+    file_paths = [Path(p) for p in args.files]
+    for p in file_paths:
+        if not p.exists():
+            print(f"Error: file does not exist: {p}", file=sys.stderr)
+            sys.exit(1)
+        if not p.is_file():
+            print(f"Error: not a regular file: {p}", file=sys.stderr)
+            sys.exit(1)
+        try:
+            with p.open("rb"):
+                pass
+        except OSError as e:
+            print(f"Error: cannot read {p}: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    client = _make_client(args)
+    meta = client.request("GET", "/rest/api/2/attachment/meta") or {}
+    if meta.get("enabled") is False:
+        print(
+            f"Error: attachments are disabled on {args.server}.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    upload_limit = meta.get("uploadLimit")
+    if isinstance(upload_limit, int) and upload_limit > 0:
+        for p in file_paths:
+            size = p.stat().st_size
+            if size > upload_limit:
+                print(
+                    f"Error: {p.name} ({size} bytes) exceeds server uploadLimit "
+                    f"({upload_limit} bytes).",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+
+    existing_issue = client.request(
+        "GET", f"/rest/api/2/issue/{key}?fields=attachment"
+    ) or {}
+    existing_atts = (existing_issue.get("fields") or {}).get("attachment") or []
+    existing_names = {
+        str(a.get("filename")) for a in existing_atts if isinstance(a, dict) and a.get("filename")
+    }
+    for p in file_paths:
+        if p.name in existing_names:
+            print(
+                f"Warning: {key} already has attachment {p.name!r}; uploading adds "
+                "a new attachment ID instead of overwriting.",
+                file=sys.stderr,
+            )
+
+    raw_uploaded = client.upload_files(
+        f"/rest/api/2/issue/{key}/attachments", file_paths
+    )
+    if _is_dry_run(args):
+        _emit(args, client, None)
+        return
+
+    uploaded: list[dict[str, object]] = []
+    for item in raw_uploaded or []:
+        if not isinstance(item, dict):
+            continue
+        mime = str(item.get("mimeType") or "")
+        content = item.get("content")
+        entry: dict[str, object] = {
+            "id": str(item.get("id", "")),
+            "filename": item.get("filename"),
+            "size": item.get("size"),
+            "mimeType": mime or None,
+            "content": content,
+        }
+        if mime.startswith("image/") and content:
+            entry["img_html"] = (
+                f'<img src="{html_lib.escape(str(content), quote=True)}" '
+                f'alt="{html_lib.escape(str(item.get("filename") or ""), quote=True)}" '
+                'style="max-width:100%; height:auto;" />'
+            )
+        uploaded.append(entry)
+
+    cache_dir = resolve_cache_dir(args.dir, server=args.server)
+    invalidate(key, cache_dir)
+    if _output_format(args) == "text":
+        print(
+            f"Uploaded {len(uploaded)} attachment(s) to {key}; cache invalidated.",
+            file=sys.stderr,
+        )
+        for u in uploaded:
+            print(
+                f"  id={u['id']}  {u['filename']} ({u.get('size', '?')} bytes)  "
+                f"{u.get('content') or ''}"
+            )
+            if "img_html" in u:
+                print(f"    {u['img_html']}")
+    _emit(args, client, {"issue": key, "uploaded": uploaded})
 
 
 # --------------------------------------------------------------------------- #
@@ -3307,6 +3419,10 @@ def _build_parser(
              "Enforced on received bytes, not the server-reported size.",
     )
     p_attach.add_argument(
+        "--filter", default=None, metavar="GLOB",
+        help="Only download or list attachments whose filename matches GLOB.",
+    )
+    p_attach.add_argument(
         "--server",
         default=None,
         help=f"JIRA server base URL (default: {default_server}).",
@@ -3318,6 +3434,24 @@ def _build_parser(
              "manifest on one line (for jq/agents).",
     )
     p_attach.set_defaults(func=cmd_attachment)
+
+    p_attach_up = sub.add_parser(
+        "attachment-upload",
+        help="Upload local file(s) as attachments to an issue.",
+    )
+    p_attach_up.add_argument(
+        "issue", help="Issue key (e.g. RND-2930) or full browse URL."
+    )
+    p_attach_up.add_argument(
+        "--file",
+        action="append",
+        dest="files",
+        required=True,
+        metavar="PATH",
+        help="Local file path to upload. Repeat for multiple files.",
+    )
+    _add_write_globals(p_attach_up, default_server=default_server, default_profile=pinned_profile)
+    p_attach_up.set_defaults(func=cmd_attachment_upload)
 
     p_create = sub.add_parser("create", help="Create a new issue.")
     p_create.add_argument("--project", required=True, help="Project key, e.g. CBRD.")

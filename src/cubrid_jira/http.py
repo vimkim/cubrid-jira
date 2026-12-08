@@ -10,7 +10,9 @@ stays unit-testable without a network stack.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import mimetypes
 import os
 import re
 import sys
@@ -18,6 +20,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
+from pathlib import Path
 from typing import Any
 
 from cubrid_jira.auth import mask_password, resolve_credentials_optional
@@ -253,6 +257,26 @@ def download_file(
         raise
 
 
+def _encode_multipart_files(
+    files: list[tuple[str, bytes, str]],
+) -> tuple[bytes, str]:
+    """Encode ``[(filename, data, mime_type), ...]`` as ``multipart/form-data``."""
+    boundary = f"----cubridjira{uuid.uuid4().hex}"
+    parts: list[bytes] = []
+    for filename, data, mime_type in files:
+        safe_name = filename.replace("\r", "").replace("\n", "").replace('"', "_")
+        header = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
+            f"Content-Type: {mime_type}\r\n\r\n"
+        ).encode("utf-8")
+        parts.append(header)
+        parts.append(data)
+        parts.append(b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("ascii"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
 class JiraClient:
     """Authenticated client for mutating endpoints + dry-run accounting.
 
@@ -344,6 +368,104 @@ class JiraClient:
                     continue
                 raise JiraError(f"Network error talking to {url}: {reason}") from e
 
+    def upload_files(
+        self,
+        path: str,
+        file_paths: list[Path],
+    ) -> list[dict] | None:
+        """Upload one or more files via multipart/form-data (``name="file"``)."""
+        url = self.server + path
+        file_tuples: list[tuple[str, bytes, str]] = []
+        meta_list: list[dict[str, object]] = []
+        for p in file_paths:
+            data = p.read_bytes()
+            mime, _ = mimetypes.guess_type(p.name)
+            mime_type = mime or "application/octet-stream"
+            file_tuples.append((p.name, data, mime_type))
+            meta_list.append({
+                "path": str(p),
+                "filename": p.name,
+                "size": len(data),
+                "mimeType": mime_type,
+                "sha256": hashlib.sha256(data).hexdigest(),
+            })
+
+        if self.dry_run:
+            self.recorded_requests.append({
+                "method": "POST",
+                "url": url,
+                "headers": {
+                    "X-Atlassian-Token": "no-check",
+                    "Content-Type": "multipart/form-data",
+                },
+                "files": meta_list,
+            })
+            if self.output_format == "text":
+                print(
+                    "# DRY RUN — no request sent. Add --yes to perform the live write.",
+                    file=sys.stderr,
+                )
+                print(f"POST {url}", file=sys.stderr)
+                print(
+                    f"  Authorization: Basic <base64({self.user}:{mask_password(self.password)})>",
+                    file=sys.stderr,
+                )
+                print("  X-Atlassian-Token: no-check", file=sys.stderr)
+                print("  Content-Type: multipart/form-data", file=sys.stderr)
+                print("  Accept: application/json", file=sys.stderr)
+                print("Files:", file=sys.stderr)
+                print(json.dumps({"files": meta_list}, indent=2, ensure_ascii=False))
+            return None
+
+        body_bytes, content_type = _encode_multipart_files(file_tuples)
+        headers = {
+            "Authorization": basic_auth_header(self.user, self.password),
+            "X-Atlassian-Token": "no-check",
+            "Content-Type": content_type,
+            "Accept": "application/json",
+        }
+        attempts = 0
+        while True:
+            attempts += 1
+            try:
+                raw_resp = self._send("POST", url, body_bytes, headers=headers)
+                if isinstance(raw_resp, list):
+                    return raw_resp
+                if isinstance(raw_resp, dict) and raw_resp:
+                    return [raw_resp]
+                return []
+            except urllib.error.HTTPError as e:
+                code = e.code
+                location = e.headers.get("Location") if e.headers else None
+                if 300 <= code < 400 and location:
+                    self._fail_redirect(
+                        "POST", url, urllib.parse.urljoin(url, location)
+                    )
+                detail = _read_error_body(e)
+                if code in (400, 401, 403, 404):
+                    self._fail_http(code, path, detail)
+                if 500 <= code < 600 and attempts < 2:
+                    print(
+                        f"Warning: server returned {code} for POST {path}; "
+                        "retrying once...",
+                        file=sys.stderr,
+                    )
+                    time.sleep(1.5)
+                    continue
+                self._fail_http(code, path, detail)
+                return None
+            except urllib.error.URLError as e:
+                reason = getattr(e, "reason", e)
+                if attempts < 2:
+                    print(
+                        f"Warning: network error talking to {url}: {reason}; "
+                        "retrying once...",
+                        file=sys.stderr,
+                    )
+                    time.sleep(1.5)
+                    continue
+                raise JiraError(f"Network error talking to {url}: {reason}") from e
+
     # -- internals ------------------------------------------------------- #
 
     def _real_headers(self) -> dict[str, str]:
@@ -360,11 +482,18 @@ class JiraClient:
             "Accept": "application/json",
         }
 
-    def _send(self, method: str, url: str, body_bytes: bytes | None) -> dict:
+    def _send(
+        self,
+        method: str,
+        url: str,
+        body_bytes: bytes | None,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> Any:
         req = urllib.request.Request(
             url,
             data=body_bytes,
-            headers=self._real_headers(),
+            headers=headers if headers is not None else self._real_headers(),
             method=method.upper(),
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
