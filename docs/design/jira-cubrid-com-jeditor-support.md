@@ -1,6 +1,6 @@
 # `cubrid-jira` `jira.cubrid.com` (JEditor HTML) 지원 설계
 
-- **상태**: 설계 초안 (구현 전, 사용자 승인 대기)
+- **상태**: 설계 확정 (구현·통합 승인 대기)
 - **대상 저장소**: `vimkim/cubrid-jira`
 - **근거 이슈**: `failure-tracker #65`, `failure-tracker #71`
 - **사전 검증 기준일**: 2026-12-08 (실제 `jira.cubrid.com` / `jira.cubrid.org` 읽기 전용 GET 응답 기준)
@@ -86,7 +86,7 @@ cubrid-jira-search = "cubrid_jira.legacy:search_main"
 
 ---
 
-## 2. 서버 프로필 (`profiles.py`, `server.py`, `cache.py`, `auth.py`)
+## 2. 서버 프로필 (`profiles.py`, `server.py`, `cache.py`, `auth.py`, `defaults.py`)
 
 신규 순수 모듈 `src/cubrid_jira/profiles.py`(네트워크/`subprocess` import 금지)에 `ServerProfile` dataclass를 도입한다.
 
@@ -107,6 +107,8 @@ cubrid-jira-search = "cubrid_jira.legacy:search_main"
 | `priority_on_create_screen` | `CBRD`: `False` (후속 `PUT`), `createmeta`로 동적 판단 | `createmeta` 동적 판단 (`RND`: `True`, `POST`에 포함) | `createmeta` 동적 판단 |
 | `link_types` | `("Blocks", "Cloners", "Duplicate", "Relates")` | `("Blocks", "Cloners", "Duplicate", "Relates", "Git Code Review", "Problem/Incident")` + `/issueLinkType` 확장 가능 | `/issueLinkType` 동적 조회 또는 기본 집합 |
 | `createmeta_required` | `True` (dry-run 검증) | `True` (dry-run 검증) | `True` |
+| `kanban_supported` | `True` (`cubrid-jira-kanban` 지원) | **`False`** (`.org` 전용 유지) | `False` |
+| `convert_wizard_supported` | `True` (`convert-*`, `reparent`) | **`False`** (Phase 2로 연기, Phase 1은 fail-closed 차단) | `False` |
 
 > **설계 원칙**: 현재 `cli.py`에 전역 상수로 박혀 있는 `CBRD` 전용 규칙(`AFFECTS_VERSION_REQUIRED_PROJECTS`, `PLANNED_VERSION_FIELD_ID`, `FIX_VERSION_REQUIRED_TRANSITIONS` 등)은 `org` 프로필 스코프 안으로 이동한다. 다른 서버(`com`)에 `customfield_210441`이나 `11.5 -> guava` 변환이 잘못 적용되는 일을 원천 차단한다.
 
@@ -123,8 +125,11 @@ cubrid-jira-search = "cubrid_jira.legacy:search_main"
 3. **전용 진입점(`cubrid-jira-org`, `cubrid-jira-com`)의 서버 고정 규칙**:
    - `cubrid-jira-com`에서 `https://jira.cubrid.org/browse/CBRD-123` URL을 주거나 `--server jira.cubrid.org`를 주면 서버 충돌 에러(exit 2)로 중단한다(실수로 반대 서버에 쓰는 사고 차단).
    - `cubrid-jira` 기본 진입점은 기존처럼 `--server` 및 browse URL을 통한 양쪽 서버 전환을 모두 허용하며, 최종 선택된 URL의 hostname으로 프로필(`org`/`com`/`custom`)을 자동 매핑한다.
-4. **이슈 키 접두사 안전 경고**:
-   - `cubrid-jira-com`에서 `CBRD-*` 키를 다루거나 `cubrid-jira-org`에서 `RND-*` 키를 다룰 때, 해당 키 접두사가 반대 서버의 대표 프로젝트라면 `stderr`에 경고를 출력한다(차단 여부는 열린 질문 #1 참조).
+4. **이슈 키 접두사 안전 경고 (확정)**:
+   - `cubrid-jira-com`에서 `CBRD-*` 키를 다루거나 `cubrid-jira-org`에서 `RND-*` 키를 다룰 때, 해당 키 접두사가 반대 서버의 대표 프로젝트라면 `stderr`에 경고를 출력한 뒤 진행을 계속한다(잘못된 서버 지정 `--server`/URL은 exit 2로 즉시 거부).
+5. **Phase 1 비지원 명령의 fail-closed 처리 (확정)**:
+   - `cubrid-jira-kanban`은 `jira.cubrid.org` 전용으로 유지한다(`RND`/`.com` 미지원).
+   - `convert-to-issue` / `convert-to-subtask` / `reparent`를 `com` 프로필 대상으로 호출하면 미검증 위저드 폼을 스크래핑하지 않도록 Phase 1에서는 즉시 에러(`"Error: convert/reparent is not yet supported on jira.cubrid.com."`, exit 1)로 중단한다(Phase 2에서 지원).
 
 ### 2.3 캐시 네임스페이스 (`cache.py`)
 
@@ -154,11 +159,31 @@ cubrid-jira-search = "cubrid_jira.legacy:search_main"
 ### 2.4 인증 및 401 CAPTCHA 가드 (`auth.py`)
 
 - `jira.cubrid.org`와 `jira.cubrid.com`은 계정이 다를 수 있고, `CUBRID_JIRA_USER`/`CUBRID_JIRA_PASSWORD`가 셸에 export되어 있으면 현재는 모든 서버에 동일 자격 증명이 전송되어 `.com`에서 401 CAPTCHA 잠금을 유발할 수 있다.
-- 개선안:
+- 개선안 (확정):
   1. 프로필별 전용 환경 변수 추가: `CUBRID_JIRA_COM_USER` / `CUBRID_JIRA_COM_PASSWORD`, `CUBRID_JIRA_ORG_USER` / `CUBRID_JIRA_ORG_PASSWORD`.
   2. `~/.netrc`의 `machine jira.cubrid.com` / `machine jira.cubrid.org` 호스트별 조회 유지.
-  3. 범용 `CUBRID_JIRA_USER`/`CUBRID_JIRA_PASSWORD`와의 우선순위(특히 `.com`에서의 적용 여부)는 **열린 질문 #2**에서 확정한다.
+  3. **`.com`에서의 범용 환경 변수 무시 (교차 서버 401 CAPTCHA 방지)**: `com` 프로필에서는 `CUBRID_JIRA_COM_USER`/`CUBRID_JIRA_COM_PASSWORD` → `~/.netrc` (`machine jira.cubrid.com`) 순으로만 조회하고, `.org`용으로 export해 둔 범용 `CUBRID_JIRA_USER`/`CUBRID_JIRA_PASSWORD`는 기본적으로 무시한다(`CUBRID_JIRA_ALLOW_GLOBAL_ENV=1`을 명시한 경우에만 허용). 반면 `org` 프로필은 기존 하위 호환을 위해 `CUBRID_JIRA_ORG_*` → `CUBRID_JIRA_*` → `~/.netrc` 순서를 유지한다.
   4. `com` 프로필은 `allow_anonymous_read=False`이므로 `search`/`jql`/`attachment` 등 읽기 명령에서도 자격 증명이 없으면 익명 요청을 보내지 않고 즉시 안내 후 종료(exit 1)한다. (익명 GET → 401/빈 결과 혼선 방지)
+
+### 2.5 사용자 프로젝트 기본값 설정 (`defaults.py`, `defaults.toml`, 확정)
+
+`RND`처럼 프로젝트별로 고정 요구 필드(`customfield_10012=None`, `components=["UNCLASSIFIED"]` 등)가 반복되는 경우를 위해 선택적 사용자 설정 파일을 지원한다.
+
+- **모듈**: `src/cubrid_jira/defaults.py` (Python 3.14 표준 라이브러리 `tomllib` 사용, pure 모듈 — `urllib`/`subprocess` 금지).
+- **경로 우선순위**: `$CUBRID_JIRA_DEFAULTS` → `~/.config/cubrid-jira/defaults.toml`. 파일이 없으면 빈 기본값으로 동작하며, TOML 문법 오류나 스키마 오류는 `stderr` 안내와 함께 exit 1로 종료한다.
+- **설정 스키마**:
+  ```toml
+  [profiles.com.projects.RND.create]
+  components = ["UNCLASSIFIED"]
+  labels = []
+  fields = { customfield_10012 = "None" }
+  ```
+- **적용 및 안전 규칙**:
+  1. **CLI 우선**: 명시적으로 전달한 CLI 플래그가 항상 `defaults.toml`을 필드 단위로 덮어쓴다(예: `--component CAS`를 주면 `defaults.toml`의 `components` 대신 `["CAS"]` 사용; `--field`도 키 단위로 덮어씀).
+  2. **1회성 비활성화**: `--no-defaults` 플래그를 주면 해당 실행에서는 `defaults.toml`을 읽지 않는다.
+  3. **정책 가드 우선**: `defaults.toml`로 정책 금지 필드(예: `org`/`CBRD`의 `Planned Version(s)` / `customfield_210441`)를 우회할 수 없다. 병합 직후 기존 정책 검증을 그대로 통과해야 한다.
+  4. **Dry-run 투명성**: 기본값이 1개라도 적용되면 `stderr`에 `Note: applied default from defaults.toml: ...`을 출력하고, `--output json` 결과에 `"defaults_applied": [...]`를 포함한다.
+  5. **`createmeta` 검증 순서**: CLI 인자와 `defaults.toml`을 병합한 최종 payload를 기준으로 `createmeta` 필수 필드 검사를 수행하므로, 기본값으로도 채워지지 않은 필수 필드는 dry-run에서 여전히 실패(exit 1)한다.
 
 ---
 
@@ -239,6 +264,7 @@ cubrid-jira-com update RND-2534 --description-file body.html --from html \
   - `--expected-updated TIMESTAMP`: 시작 시점의 `fields.updated` 기대값 강제 일치 검사.
   - `--backup-dir DIR`: raw 백업 저장 디렉터리 override (기본 `<cache>/backups/`).
   - `--no-verify`: 쓰기 후 `GET` 바이트 재검증을 명시적으로 생략할 때만 사용(기본값은 검증 **항상 활성**).
+  - `--strict-verify`: 사후 검증 시 `\r\n` ↔ `\n` 개행 정규화 차이까지 실패(exit 1)로 취급한다.
 
 #### 6단계 실행 파이프라인 (`patch.py` + `cli.py`)
 
@@ -272,7 +298,7 @@ sequenceDiagram
     end
 ```
 
-1. **초기 스냅샷 조회 (dry-run 포함)**: `GET /rest/api/2/issue/{key}?fields=description,updated`. `--expected-updated`가 주어졌고 서버 값과 다르면 즉시 충돌 에러로 중단한다.
+1. **초기 스냅샷 조회 (dry-run 포함)**: `GET /rest/api/2/issue/{key}?fields=description,updated`. `--expected-updated`가 주어졌고 서버 값과 다르면 즉시 **전용 충돌 종료 코드 `exit 6`**으로 중단한다(`--output json`에 `"conflict": true, "expected_updated": ..., "actual_updated": ...` 포함).
 2. **엄격 치환 (`patch.py` 순수 모듈)**:
    - 빈 `old` 문자열 거부.
    - 각 치환 항목마다 현재 본문에서 `text.count(old)`를 검사한다. `0`이면 `"old snippet not found"`, `2` 이상이면 `"ambiguous match (N occurrences)"` 에러로 실패한다.
@@ -282,14 +308,14 @@ sequenceDiagram
    - `--output json`: `{"dry_run": true, "base_updated": "...", "sha256_before": "...", "sha256_after": "...", "diff": "...", "requests": [...]}` 형태로 출력한다.
 4. **백업 + 쓰기 직전 CAS 재확인 (`--yes`)**:
    - `PUT` 전에 원본 `description`을 `<backup_dir>/<KEY>-<UTC_TS>-description.raw`에 원자적으로 기록한다.
-   - 직전 `GET /rest/api/2/issue/{key}?fields=updated`를 다시 호출해 `live_updated == base_updated`인지 확인한다(외부에서 지정한 `--expected-updated`가 있다면 그 값과 비교). 불일치 시 `PUT`을 보내지 않고 중단한다.
-   - **제약 명시**: Jira REST v2는 HTTP `If-Match`/ETag 원자적 CAS 헤더를 지원하지 않으므로, 직전 재조회는 TOCTOU 창을 밀리초 단위로 줄이는 최선의 낙관적 동시성 완화 장치다.
+   - 직전 `GET /rest/api/2/issue/{key}?fields=updated`를 다시 호출해 `live_updated == base_updated`인지 확인한다(외부에서 지정한 `--expected-updated`가 있다면 그 값과 비교). 불일치 시 `PUT`을 보내지 않고 **`exit 6`**(JSON: `"conflict": true, "expected_updated": ..., "actual_updated": ...`)으로 중단하며 백업 파일 경로를 안내한다.
+   - **제약 명시**: Jira REST v2는 HTTP `If-Match`/ETag 원자적 CAS 헤더를 지원하지 않으므로, 직전 재조회는 TOCTOU 창을 밀리초 단위로 줄이는 최선의 낙관적 동시성 완화 장치다. (구현 시 `docs/output-and-exit-codes.md`와 `CLAUDE.md`의 종료 코드 계약에 `6 conflict`를 반영한다.)
 5. **업데이트 전송**: `PUT /rest/api/2/issue/{key}`로 `{"fields": {"description": new_html}}` (및 함께 지정된 다른 업데이트 필드) 전송.
 6. **쓰기 후 검증 (`--no-verify`가 아닌 한 필수)**:
    - `GET /rest/api/2/issue/{key}?fields=description,updated`를 다시 호출한다.
    - `actual_desc == new_desc` → `verified: "exact"`, 캐시 무효화 후 `exit 0`.
-   - `\r\n` vs `\n` 차이만 있는 경우 → `verified: "crlf_normalized"` (허용 여부와 경고 처리는 **열린 질문 #4**).
-   - 내용 불일치 → `exit 1`, diff와 로컬 raw 백업 경로를 `stderr` 및 JSON에 보고한다(부분 완료를 성공으로 위장하지 않음).
+   - 본문 내용이 완전히 같고 `\r\n` ↔ `\n` 개행 정규화 차이만 있는 경우 → 기본 동작은 `verified: "crlf_normalized"`로 성공 처리(`exit 0`, `stderr`에 개행 정규화 안내 출력). `--strict-verify`가 지정된 경우에만 `exit 1`로 실패 처리한다.
+   - 그 외 내용 불일치 → `verified: "mismatch"`, `exit 1`, diff와 로컬 raw 백업 경로를 `stderr` 및 JSON에 보고한다(부분 완료를 성공으로 위장하지 않음).
 
 ---
 
@@ -327,8 +353,8 @@ sequenceDiagram
 1. **필수 필드 검증 (`required == True`)**:
    - 시스템이 항상 채우거나 서버가 자동 지정하는 필드(`project`, `summary`, `issuetype`, `reporter`)는 검사 대상에서 제외한다.
    - `assignee`처럼 `required == True`이면서 `hasDefaultValue == True`인 필드는 프로젝트 설정에 따라 기본 담당자/현재 사용자로 자동 채워질 수 있으므로 `stderr` 경고로 안내한다.
-   - **그 외 `required == True`이고 `defaultValue is None`인 모든 필드**(`CBRD`의 `customfield_210565` `QA Scenario`와 `RND`의 `components`, `labels`, `customfield_10012` `CUBRID`, `parent`)는 **`hasDefaultValue` 값과 무관하게** payload에 값이 없으면 dry-run에서 실패(exit 1)시킨다.
-   - **일괄 오류 보고**: 첫 필드에서 멈추지 않고 누락된 모든 필수 필드를 모아 한 번에 출력한다. 각 항목마다 필드 ID, 표시명, 스키마 타입, 대응 CLI 플래그(`--component`, `--label`, `--parent`, `--field <id>=...`), 그리고 `allowedValues`가 있으면 샘플(상위 10개)을 함께 안내한다.
+   - **그 외 `required == True`이고 `defaultValue is None`인 모든 필드**(`CBRD`의 `customfield_210565` `QA Scenario`와 `RND`의 `components`, `labels`, `customfield_10012` `CUBRID`, `parent`)는 **`hasDefaultValue` 값과 무관하게** (CLI 인자 + `defaults.toml` 병합 후에도) payload에 값이 없으면 dry-run에서 실패(exit 1)시킨다.
+   - **일괄 오류 보고**: 첫 필드에서 멈추지 않고 누락된 모든 필수 필드를 모아 한 번에 출력한다. 각 항목마다 필드 ID, 표시명, 스키마 타입, 대응 CLI 플래그(`--component`, `--label`, `--parent`, `--field <id>=...`), `defaults.toml` 설정 가능 여부, 그리고 `allowedValues`가 있으면 샘플(상위 10개)을 함께 안내한다.
 2. **허용값 사전 검증**:
    - `createmeta` 필드에 `allowedValues`가 있는 경우(`components`, `priority`, select형 `customfield_*`, `versions`), 사용자 입력이 허용 목록에 없으면 dry-run에서 오타/후보를 제시하며 차단한다.
 3. **화면(Screen) 기반 `priority` 분기**:
@@ -368,7 +394,7 @@ cubrid-jira-com attachment-upload RND-2930 --file diagram.png --yes --output jso
    - dry-run 출력에는 바이너리 본문을 덤프하지 않고 `{"method": "POST", "url": ..., "files": [{"path", "filename", "size", "mimeType", "sha256"}]}` 메타데이터만 출력한다.
 3. **Live 응답 및 인라인 HTML 연계**:
    - `--output json`: `{"issue": "RND-2930", "uploaded": [{"id": "27467", "filename": "repo-architecture.png", "size": 188675, "mimeType": "image/png", "content": "http://jira.cubrid.com/secure/attachment/27467/repo-architecture.png", "img_html": "<img src=\"http://jira.cubrid.com/secure/attachment/27467/repo-architecture.png\" alt=\"repo-architecture.png\" style=\"max-width:100%; height:auto;\" />"}]}`.
-   - 이미지(`image/*`)일 경우 text/JSON 출력에 JEditor용 `<img>` 스니펫을 함께 제공해, 2단계(`attachment-upload` → `update --from html` 또는 `--replace-file`) 워크플로에 바로 붙여넣을 수 있게 한다.
+   - 이미지(`image/*`)일 경우 text/JSON 출력에 JEditor용 `<img>` 스니펫을 함께 제공해, Phase 1의 명시적 2단계(`attachment-upload` → `update --from html` 또는 `--replace-file`) 워크플로에 바로 붙여넣을 수 있게 한다. (`--upload-local-images` 1단계 자동 치환은 Phase 2+ 백로그로 연기)
    - 업로드 성공 후 `invalidate(key, cache_dir)` 실행.
 
 ---
@@ -379,6 +405,7 @@ cubrid-jira-com attachment-upload RND-2930 --file diagram.png --yes --output jso
 
 ```text
 profiles.py   (신규, pure)   ServerProfile 정의 (org/com/custom), 별칭, 정책 플래그
+defaults.py   (신규, pure)   defaults.toml(tomllib) 로드, CLI 우선 병합, 적용 내역 추적
 meta.py       (신규, pure)   createmeta 파싱, 온디스크 TTL 캐시, 유형/필수필드/허용값 검증
 patch.py      (신규, pure)   strict 문자열 치환, unified diff 생성, sha256/CRLF 비교
 jeditor.py    (신규, no urllib) je_html/je_wiki 판별, HTML<->GFM(pandoc) 전/후처리
@@ -391,7 +418,7 @@ cli.py        (확장)         main_org / main_com 진입점, surgical edit/CAS/
 ```
 
 `tests/test_layering.py`에 다음 규칙을 추가한다.
-- `profiles.py`, `meta.py`, `patch.py`: `urllib` 및 `subprocess` import 금지.
+- `profiles.py`, `defaults.py`, `meta.py`, `patch.py`: `urllib` 및 `subprocess` import 금지.
 - `jeditor.py`: `urllib` import 금지 (`subprocess`만 pandoc 호출용으로 허용 — `markdown.py`와 동일).
 - `http.py`, `session.py`: `subprocess` import 금지 유지.
 
@@ -400,10 +427,11 @@ cli.py        (확장)         main_org / main_com 진입점, surgical edit/CAS/
 실제 Jira 서버에 `POST`/`PUT`/`DELETE`를 보내는 테스트는 작성하지 않는다.
 
 1. **오프라인 단위·모킹 통합 테스트 (`uv run pytest`, 기본 실행)**
-   - `tests/test_profiles.py`: `org`/`com`/`custom` 프로필 선택, `cubrid-jira-org`/`cubrid-jira-com` 서버 고정 및 충돌 거부, 스킴 없는 `--server jira.cubrid.com` 정규화, 미지의 bare host `--server example.com` exit 2 에러 확인.
+   - `tests/test_profiles.py`: `org`/`com`/`custom` 프로필 선택, `cubrid-jira-org`/`cubrid-jira-com` 서버 고정 및 충돌 거부, `CBRD-*` on `-com` 경고, 스킴 없는 `--server jira.cubrid.com` 정규화, 미지의 bare host `--server example.com` exit 2 에러, `com` 프로필에서 `convert-*`/`reparent` fail-closed 확인.
+   - `tests/test_defaults.py`: `$CUBRID_JIRA_DEFAULTS` / `~/.config/cubrid-jira/defaults.toml` 파싱, CLI 플래그 우선 덮어쓰기, `--no-defaults`, `Planned Version(s)` 정책 가드 우회 불가, dry-run `defaults_applied` 출력 및 잘못된 TOML exit 1 처리 검증.
    - `tests/test_jeditor.py`: `RND-2534`/`RND-2930`/`RND-2931` 실제 구조 기반 익명화 픽스처로 (a) `je_html` vs `je_wiki` 혼합 판별, (b) `<pre class="jeCodeBlock"><code class="language-bash">`의 `# 2.` 주석 보존 및 언어 복원, (c) `<span class="image-wrap">` 언래핑, (d) `markdown_to_jeditor_html()` 왕복 구조 검증, (e) `--from html` 패스스루 및 `lint` 스킵 검증.
    - `tests/test_patch.py`: `patch.json` 1회 매치 강제, 0회 매치/2회 이상 매치 실패, 순차 적용, 빈 `old` 거부, no-op 감지, diff 생성, CRLF 정규화 판별.
-   - `tests/test_update_cas.py`: 모킹 HTTP로 6단계 파이프라인 검증 — dry-run diff 출력, `--expected-updated` 불일치 중단, pre-write `updated` 재확인 불일치 시 `PUT` 미호출 확인, 백업 파일 생성 확인, post-write 불일치 시 exit 1 + diff/백업 경로 출력 확인.
+   - `tests/test_update_cas.py`: 모킹 HTTP로 6단계 파이프라인 검증 — dry-run diff 출력, `--expected-updated` 및 pre-write `updated` 재확인 불일치 시 `PUT` 미호출 + **exit 6** + `"conflict": true` JSON 확인, 백업 파일 생성 확인, CRLF 정규화 허용(`verified: "crlf_normalized"`) vs `--strict-verify` 실패, 내용 불일치 시 exit 1 + diff/백업 경로 출력 확인.
    - `tests/test_createmeta.py`: `RND`/`CBRD` `createmeta` 픽스처로 `부작업`/`Sub-task` → `id="5"` 해석, `customfield_10012`·`labels`·`components` 누락 시 dry-run exit 1, `CBRD` `QA Scenario`(`hasDefaultValue=True, defaultValue=None`) 누락 차단, `RND` `priority` inline `POST` vs `CBRD` 후속 `PUT` 분기, TTL 캐시/갱신 검증.
    - `tests/test_attachment_upload.py`: multipart/form-data 바디 생성, `X-Atlassian-Token: no-check` 헤더, `uploadLimit` 초과 dry-run 차단, 401 미재시도, redirect 차단, JSON 출력 스키마 검증.
    - `tests/test_layering.py` 및 `tests/test_docs_examples.py`: 신규 모듈 import 경계와 문서 내 `cubrid-jira-com`/`cubrid-jira-org` 명령 파싱 검증.
@@ -419,7 +447,7 @@ cli.py        (확장)         main_org / main_com 진입점, surgical edit/CAS/
 
 | 분류 | 대상 | 영향 및 수정 범위 |
 |---|---|---|
-| **수정 필요 (`cubrid-jira` 내부 문서)** | `CLAUDE.md`, `README.md`, `docs/{setup,commands,output-and-exit-codes,recipes,agent-guide,development}.md`, `skills/cubrid-jira/SKILL.md` | `cubrid-jira-com`/`cubrid-jira-org` 진입점, 서버 프로필, `html`/surgical edit/`--expected-updated`, `createmeta` dry-run, `attachment-upload`, `test_docs_examples.py` 프로그램 목록 확장 |
+| **수정 필요 (`cubrid-jira` 내부 문서)** | `CLAUDE.md`, `README.md`, `docs/{setup,commands,output-and-exit-codes,recipes,agent-guide,development}.md`, `skills/cubrid-jira/SKILL.md` | `cubrid-jira-com`/`cubrid-jira-org` 진입점, 서버 프로필, `defaults.toml`, `html`/surgical edit/`--expected-updated`/종료 코드 `6`, `createmeta` dry-run, `attachment-upload`, `test_docs_examples.py` 프로그램 목록 확장 |
 | **수정 필요 (`my-cubrid-skills`)** | `~/.agents/skills/cubrid-jira/SKILL.md` (및 소스 `my-cubrid-skills/cubrid-jira/SKILL.md`) | `cubrid-jira-com` preflight/읽기/쓰기/surgical edit/`attachment-upload` 절차 및 `RND` 생성 규칙 추가 |
 | **경미한 안내 보완 (`my-cubrid-skills`)** | `cubrid-jira-issue-write/SKILL.md` | 본 스킬의 템플릿/OOS 서브태스크 규칙이 `jira.cubrid.org`(`CBRD`) 범위임을 명시하고 `jira.cubrid.com`(`RND`) 작업 시 `cubrid-jira-com` 사용 안내 연결 |
 | **무수정 호환 (확인만)** | `cubrid-pr-merge`, `cubrid-issue-intake`, `cubrid-jira-kanban-sync`, `cubrid-jira-dup`, `cubrid-tc-health`, `cubrid-tc-health-triage`, `cubrid-tc-health-triage-comment-update`, `cubrid-ci-analyze`, `cubrid-code-review`, `cubrid-pr-create`, `cubrid-performance`, `cubrid-oos-context`, `cubrid-common`, `create-testcases` | 안 B에서 `cubrid-jira` 기본값이 `.org`로 불변 유지되므로 수정 불필요 |
@@ -427,30 +455,20 @@ cli.py        (확장)         main_org / main_com 진입점, surgical edit/CAS/
 
 ---
 
-## 7. 열린 질문 (사용자 결정 필요)
+## 7. 확정된 설계 결정 (2026-12-08)
 
-구현에 들어가기 전에 아래 7개 항목에 대한 결정을 요청합니다.
+사용자 검토를 거쳐 아래 7개 결정 사항이 Phase 1 설계에 확정 반영되었다.
 
-1. **`cubrid-jira-com` / `cubrid-jira-org` 진입점의 서버·프로젝트 엄격도**
-   - 선택지 A (추천): `cubrid-jira-com`에 `--server jira.cubrid.org` 또는 `.org` browse URL을 주면 에러(exit 2)로 거부. `CBRD-*`처럼 반대 서버의 대표 프로젝트 키를 넘기면 `stderr` 경고 후 진행(또는 에러로 차단).
-   - 선택지 B: `--server`를 주면 진입점 기본값만 덮어쓰고 경고 없이 허용.
-2. **`.com`에서의 범용 `CUBRID_JIRA_USER`/`CUBRID_JIRA_PASSWORD` 우선순위**
-   - 두 서버 계정이 다를 때 셸에 `.org`용 `CUBRID_JIRA_USER`/`PASSWORD`가 남아 있으면 `.com` 요청마다 401 CAPTCHA 잠금이 걸릴 위험이 있다.
-   - 선택지 A (추천): `CUBRID_JIRA_COM_USER`/`PASSWORD` → `~/.netrc` (`machine jira.cubrid.com`) 순으로 먼저 찾고, `com` 프로필에서는 범용 `CUBRID_JIRA_USER`/`PASSWORD`를 무시(또는 `CUBRID_JIRA_ALLOW_GLOBAL_ENV=1`일 때만 허용).
-   - 선택지 B: 기존처럼 범용 환경 변수가 모든 호스트에서 `~/.netrc`보다 우선.
-3. **낙관적 동시성(`updated`) 충돌 시 종료 코드**
-   - 선택지 A: 기존 exit code `1` (generic) 유지 + `--output json`에 `"conflict": true`, `"expected_updated"`, `"actual_updated"` 포함 (`docs/output-and-exit-codes.md` 계약 변경 최소화).
-   - 선택지 B: 전용 exit code `6` 신설 (자동화 스크립트가 재시도 가능한 충돌을 다른 실패와 즉시 구분 가능).
-4. **쓰기 후 검증(`PUT` → `GET`)에서 개행(`\r\n` ↔ `\n`)만 바뀐 경우 처리**
-   - Jira/JEditor가 본문 내 `\n`을 `\r\n`으로 정규화해 저장할 가능성이 있다(실제 `RND-2534` 댓글에서 `\r\n` 관측됨).
-   - 선택지 A (추천): 문자 내용이 완전히 같고 `\r\n`/`\n` 차이만 있으면 `verified: "crlf_normalized"`로 성공 처리하고 `stderr`에 안내(엄격 모드 `--strict-verify` 별도 제공 가능).
-   - 선택지 B: 개행 차이도 실패(exit 1)로 간주.
-5. **로컬 이미지 인라인 삽입 워크플로의 1단계화 여부 (Phase 1)**
-   - 선택지 A (추천): Phase 1에서는 명시적 2단계(`attachment-upload`로 URL/HTML 스니펫 획득 → HTML에 `<img src="...">` 넣어 `update`/`create`)만 제공해 dry-run 예측 가능성 유지.
-   - 선택지 B: `create`/`update`에 `--upload-local-images`를 함께 구현해 로컬 `<img>`/Markdown 이미지 경로를 자동 업로드 및 URL 치환.
-6. **`RND` 프로젝트 필수 필드(`customfield_10012`, `components`)의 사용자 기본값 지원 여부**
-   - 선택지 A (추천): `QA Scenario`와 동일하게 CLI가 임의 기본값을 추측해 넣지 않고, `createmeta` dry-run 에러에서 `--field customfield_10012=None` 등 필요한 플래그를 안내.
-   - 선택지 B: `~/.config/cubrid-jira/defaults.toml` 같은 사용자 설정 파일로 프로젝트별 기본값 자동 채움 허용.
-7. **`cubrid-jira-kanban` 및 `convert-*`/`reparent`의 `.com` 지원 범위 (Phase 1 vs Phase 2)**
-   - 선택지 A (추천): Phase 1에서는 **서버 프로필 + JEditor HTML 읽기/쓰기 + surgical edit/CAS/검증 + `createmeta` dry-run + `attachment-upload`**에 집중하고, `.com`의 한국어 상태명(`진행 중`, `해결됨`, `닫힘`)에 맞춘 `kanban` 정렬 및 `.com` Convert wizard(`부작업` id/폼 구조) 검증은 Phase 2로 분리.
-   - 선택지 B: Phase 1에 `.com`용 `kanban` 및 `reparent`까지 포함.
+| # | 항목 | 확정 결정 | 핵심 동작 / 계약 |
+|---|---|---|---|
+| 1 | 전용 진입점 엄격도 | **서버 불일치 거부 + 프로젝트 키 경고** | `cubrid-jira-com`/`-org`에 반대 `--server`·browse URL 전달 시 exit 2 거부. 반대 대표 프로젝트 키(`CBRD-*` on `-com` 등)는 `stderr` 경고 후 진행. |
+| 2 | `.com` 자격 증명 우선순위 | **전용 env → `~/.netrc` (범용 env 기본 무시)** | `com` 프로필은 `CUBRID_JIRA_COM_*` → `~/.netrc` 순. `CUBRID_JIRA_USER`/`PASSWORD`는 `.com`에서 기본 무시(`CUBRID_JIRA_ALLOW_GLOBAL_ENV=1`로만 허용)해 401 CAPTCHA 잠금 방지. |
+| 3 | 낙관적 동시성(`updated`) 충돌 종료 코드 | **전용 종료 코드 `6` 신설** | `--expected-updated` 또는 직전 `updated` 재확인 불일치 시 `PUT` 미전송, exit `6` 반환 + `--output json`에 `"conflict": true, "expected_updated", "actual_updated"` 포함. |
+| 4 | 사후 검증 개행(`\r\n`↔`\n`) 정규화 | **기본 허용(`crlf_normalized`) + `--strict-verify`** | 문자 동일·개행만 다른 경우 `verified: "crlf_normalized"`로 exit 0(`stderr` 안내). `--strict-verify` 지정 시 실패(exit 1). |
+| 5 | 로컬 이미지 인라인 삽입 | **Phase 1: 명시적 2단계** | `attachment-upload`가 `content` URL + `img_html` 반환 → HTML 본문에 삽입 후 `create`/`update`. (`--upload-local-images`는 Phase 2+ 백로그) |
+| 6 | 프로젝트별 필수 필드 기본값 | **`defaults.toml` 지원 (`~/.config/cubrid-jira/defaults.toml`)** | `defaults.py`(`tomllib`)로 프로젝트별 기본값 로드. CLI 항상 우선, `--no-defaults` 지원, 정책 가드(`Planned Version(s)` 등) 우회 불가, dry-run 시 `defaults_applied` 투명 공개. |
+| 7 | `kanban` 및 `convert-*`/`reparent` `.com` 범위 | **`kanban` `.org` 전용 유지 + `convert`/`reparent` Phase 2 연기** | `cubrid-jira-kanban`은 `.org` 전용. `convert-to-issue`/`convert-to-subtask`/`reparent`는 Phase 1에서 `com` 프로필 대상 호출 시 fail-closed 에러(exit 1)로 차단하고 Phase 2에서 구현. |
+
+### Phase 2 백로그 (Phase 1 범위 외)
+- `jira.cubrid.com` Convert wizard 분석 및 `convert-to-issue` / `convert-to-subtask` / `reparent` 지원
+- `create`/`update --upload-local-images` 원스텝 로컬 이미지 자동 업로드·치환 옵션
