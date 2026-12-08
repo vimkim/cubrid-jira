@@ -657,7 +657,18 @@ def test_update_preserves_code_block_crlf_bytes_from_body_file(
     body_file.write_bytes(
         b"```cpp\r\n\tcontext\r\n+ added\r\n```\r\n"
     )
+    expected_desc = (
+        "{code:cpp}\n"
+        "\tcontext\r\n"
+        "+ added\r\n"
+        "{code}\n"
+    )
     fake_server.route("PUT", "/rest/api/2/issue/CBRD-5", response=None)
+    fake_server.route(
+        "GET",
+        "/rest/api/2/issue/CBRD-5?fields=description,updated",
+        response={"key": "CBRD-5", "fields": {"description": expected_desc, "updated": "2026-12-08T00:00:00.000+0000"}},
+    )
     monkeypatch.setattr(
         "cubrid_jira.cli.markdown_to_jira_body",
         markdown.markdown_to_jira_body,
@@ -668,12 +679,7 @@ def test_update_preserves_code_block_crlf_bytes_from_body_file(
     ])
 
     payload = json.loads(fake_server.requests[0].body.decode("utf-8"))
-    assert payload["fields"]["description"] == (
-        "{code:cpp}\n"
-        "\tcontext\r\n"
-        "+ added\r\n"
-        "{code}\n"
-    )
+    assert payload["fields"]["description"] == expected_desc
 
 
 def test_comment_spaces_jira_markup_next_to_korean(fake_server, tmp_path, monkeypatch):
@@ -1173,6 +1179,11 @@ def test_update_description_invalidates_cache_after_live_put(
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     (tmp_path / "CBRD-9.md").write_text("stale cache")
     fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", response=None)
+    fake_server.route(
+        "GET",
+        "/rest/api/2/issue/CBRD-9?fields=description,updated",
+        response={"key": "CBRD-9", "fields": {"description": "new description body", "updated": "2026-12-08"}},
+    )
 
     body_file = tmp_path / "body.md"
     body_file.write_text("new description body")
@@ -1193,6 +1204,11 @@ def test_update_description_defaults_to_markdown_conversion(
 ):
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", response=None)
+    fake_server.route(
+        "GET",
+        "/rest/api/2/issue/CBRD-9?fields=description,updated",
+        response={"key": "CBRD-9", "fields": {"description": "h1. New body\n", "updated": "2026-12-08"}},
+    )
     seen = {}
 
     def convert(text: str) -> str:
@@ -1217,6 +1233,11 @@ def test_update_description_spaces_jira_markup_next_to_korean(
 ):
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", response=None)
+    fake_server.route(
+        "GET",
+        "/rest/api/2/issue/CBRD-9?fields=description,updated",
+        response={"key": "CBRD-9", "fields": {"description": "후속 항목 {{heap_next}} 의 처리", "updated": "2026-12-08"}},
+    )
     body_file = tmp_path / "body.txt"
     body_file.write_text("후속 항목 {{heap_next}}의 처리")
 
@@ -1257,6 +1278,11 @@ def test_update_summary_and_description_together(
 ):
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", response=None)
+    fake_server.route(
+        "GET",
+        "/rest/api/2/issue/CBRD-9?fields=description,updated",
+        response={"key": "CBRD-9", "fields": {"description": "new body", "updated": "2026-12-08"}},
+    )
     body_file = tmp_path / "body.md"
     body_file.write_text("new body")
     main([

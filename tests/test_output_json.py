@@ -280,6 +280,11 @@ def test_assign_unassign_json_shape(fake_server, capsys):
 def test_update_live_json_shape(fake_server, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
     fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", response=None)
+    fake_server.route(
+        "GET",
+        "/rest/api/2/issue/CBRD-9?fields=description,updated",
+        response={"key": "CBRD-9", "fields": {"description": "hello", "updated": "2026-12-08"}},
+    )
     body_file = tmp_path / "body.md"
     body_file.write_text("hello")
     main([
@@ -291,6 +296,7 @@ def test_update_live_json_shape(fake_server, tmp_path, monkeypatch, capsys):
     assert _sole_stdout_json(capsys) == {
         "issue": "CBRD-9",
         "updated_fields": ["description", "summary"],
+        "verified": "exact",
     }
 
 

@@ -20,11 +20,14 @@ single-line JSON result object for downstream pipelines.
 from __future__ import annotations
 
 import argparse
+import datetime
 import difflib
 import hashlib
 import json
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import NoReturn
 
@@ -73,6 +76,14 @@ from cubrid_jira.markdown import (
     format_search_results_markdown,
     markdown_to_jira_body,
 )
+from cubrid_jira.patch import (
+    PatchError,
+    apply_replacements,
+    load_patch_specs,
+    sha256_text,
+    unified_diff_text,
+    verify_body_match,
+)
 from cubrid_jira.profiles import (
     COM_PROFILE,
     ORG_PROFILE,
@@ -110,6 +121,7 @@ from cubrid_jira.wizard import (
     resolve_issuetype_id,
 )
 
+EXIT_CONFLICT = 6
 ALLOWED_LINK_TYPES = ("Blocks", "Cloners", "Duplicate", "Relates")
 AFFECTS_VERSION_REQUIRED_PROJECTS = frozenset({"CBRD"})
 AFFECTS_VERSION_REQUIRED_TYPE = "correct error"
@@ -2116,10 +2128,78 @@ def cmd_assign(args) -> None:
 # update
 # --------------------------------------------------------------------------- #
 
+def _write_raw_backup(backup_dir: Path, key: str, raw_desc: str) -> Path:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = backup_dir / f"{key}-{ts}-description.raw"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{key}-", suffix=".tmp", dir=backup_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(raw_desc)
+        os.replace(tmp_name, dest)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return dest
+
+
+def _exit_conflict(
+    args,
+    key: str,
+    *,
+    expected: str,
+    actual: str,
+    backup_path: Path | None = None,
+) -> NoReturn:
+    print(
+        f"Error: conflict updating {key}: expected updated={expected!r}, "
+        f"but server has updated={actual!r}. Aborting without PUT.",
+        file=sys.stderr,
+    )
+    if backup_path is not None:
+        print(f"Raw description backup preserved at: {backup_path}", file=sys.stderr)
+    if _output_format(args) == "json":
+        payload: dict[str, object] = {
+            "conflict": True,
+            "issue": key,
+            "expected_updated": expected,
+            "actual_updated": actual,
+        }
+        if backup_path is not None:
+            payload["backup_file"] = str(backup_path)
+        print(json.dumps(payload, ensure_ascii=False))
+    sys.exit(EXIT_CONFLICT)
+
+
 def cmd_update(args) -> None:
     profile = _active_profile(args)
     key = parse_issue_key(args.issue)
     _warn_if_opposing_project(key, profile)
+
+    replace_file = getattr(args, "replace_file", None)
+    replace_old = getattr(args, "replace_old", None)
+    replace_new = getattr(args, "replace_new", None)
+    expected_updated = getattr(args, "expected_updated", None)
+    backup_dir_arg = getattr(args, "backup_dir", None)
+    no_verify = bool(getattr(args, "no_verify", False))
+    strict_verify = bool(getattr(args, "strict_verify", False))
+
+    if (replace_old is None) != (replace_new is None):
+        print("Error: --replace-old and --replace-new must be provided together.",
+              file=sys.stderr)
+        sys.exit(2)
+    is_surgical = replace_file is not None or replace_old is not None
+    if replace_file is not None and replace_old is not None:
+        print("Error: --replace-file cannot be combined with --replace-old/--replace-new.",
+              file=sys.stderr)
+        sys.exit(2)
+    if args.description_file and is_surgical:
+        print("Error: --description-file cannot be combined with --replace-file / "
+              "--replace-old.", file=sys.stderr)
+        sys.exit(2)
 
     description = None
     if args.description_file:
@@ -2207,6 +2287,41 @@ def cmd_update(args) -> None:
             file=sys.stderr,
         )
 
+    original_desc: str | None = None
+    base_updated: str | None = None
+    diff_text = ""
+    sha_before = ""
+    sha_after = ""
+    if is_surgical or expected_updated is not None:
+        snap = client.request(
+            "GET", f"/rest/api/2/issue/{key}?fields=description,updated"
+        ) or {}
+        snap_fields = snap.get("fields") or {}
+        original_desc = snap_fields.get("description") or ""
+        base_updated = snap_fields.get("updated") or ""
+        if expected_updated is not None and base_updated != expected_updated:
+            _exit_conflict(
+                args, key, expected=expected_updated, actual=base_updated
+            )
+
+    if is_surgical:
+        assert original_desc is not None
+        try:
+            specs = (
+                load_patch_specs(Path(replace_file))
+                if replace_file is not None
+                else [(replace_old, replace_new)]
+            )
+            patched = apply_replacements(original_desc, specs)
+        except PatchError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+        sha_before = sha256_text(original_desc)
+        sha_after = sha256_text(patched)
+        diff_text = unified_diff_text(original_desc, patched, label=key)
+        if patched != original_desc:
+            description = patched
+
     payload = build_update_payload(
         summary=args.summary,
         description=description,
@@ -2218,23 +2333,137 @@ def cmd_update(args) -> None:
         fix_versions=fix_versions,
         custom_fields=custom,
     )
+    if is_surgical and not payload["fields"]:
+        print(f"No changes to {key}; skipping PUT.", file=sys.stderr)
+        if _output_format(args) == "json":
+            if _is_dry_run(args):
+                print(json.dumps({
+                    "dry_run": True,
+                    "no_op": True,
+                    "base_updated": base_updated,
+                    "sha256_before": sha_before,
+                    "sha256_after": sha_after,
+                    "requests": [],
+                }, ensure_ascii=False))
+            else:
+                print(json.dumps({
+                    "issue": key,
+                    "no_op": True,
+                    "updated_fields": [],
+                }, ensure_ascii=False))
+        return
+
     if not payload["fields"]:
         print(
             "Error: nothing to update; pass at least one of "
-            "--description-file / --summary / --priority / --label / "
+            "--description-file / --replace-file / --replace-old / "
+            "--summary / --priority / --label / "
             "--component / --affects-version / --affects-later-versions / "
             "--no-affects-later-versions / --fix-version / --field",
             file=sys.stderr,
         )
         sys.exit(1)
 
-    client.request("PUT", f"/rest/api/2/issue/{key}", body=payload)
+    if _is_dry_run(args):
+        client.request("PUT", f"/rest/api/2/issue/{key}", body=payload)
+        dry_extra: dict[str, object] = {}
+        if base_updated is not None:
+            dry_extra["base_updated"] = base_updated
+        if is_surgical:
+            dry_extra.update({
+                "sha256_before": sha_before,
+                "sha256_after": sha_after,
+                "diff": diff_text,
+            })
+            if _output_format(args) == "text":
+                print(
+                    f"# Surgical edit {key}: updated={base_updated} "
+                    f"sha256 {sha_before[:12]} -> {sha_after[:12]}",
+                    file=sys.stderr,
+                )
+                if diff_text:
+                    print(diff_text.rstrip("\n"), file=sys.stderr)
+        _emit(args, client, None, dry_run_extra=dry_extra or None)
+        return
 
+    backup_path: Path | None = None
+    if description is not None and (
+        is_surgical or expected_updated is not None or backup_dir_arg is not None
+    ):
+        if original_desc is None:
+            snap = client.request(
+                "GET", f"/rest/api/2/issue/{key}?fields=description,updated"
+            ) or {}
+            snap_fields = snap.get("fields") or {}
+            original_desc = snap_fields.get("description") or ""
+            base_updated = snap_fields.get("updated") or ""
+        bdir = (
+            Path(backup_dir_arg)
+            if backup_dir_arg is not None
+            else resolve_backup_dir(args.dir, server=args.server)
+        )
+        backup_path = _write_raw_backup(bdir, key, original_desc)
+
+    if is_surgical or expected_updated is not None:
+        cas_snap = client.request(
+            "GET", f"/rest/api/2/issue/{key}?fields=updated"
+        ) or {}
+        live_updated = (cas_snap.get("fields") or {}).get("updated") or ""
+        pinned = expected_updated if expected_updated is not None else (base_updated or "")
+        if live_updated != pinned:
+            _exit_conflict(
+                args,
+                key,
+                expected=pinned,
+                actual=live_updated,
+                backup_path=backup_path,
+            )
+
+    client.request("PUT", f"/rest/api/2/issue/{key}", body=payload)
     updated_fields = sorted(payload["fields"].keys())
 
-    if _is_dry_run(args):
-        _emit(args, client, None)
-        return
+    verified_status: str | None = None
+    if description is not None and not no_verify:
+        after_snap = client.request(
+            "GET", f"/rest/api/2/issue/{key}?fields=description,updated"
+        ) or {}
+        actual_desc = (after_snap.get("fields") or {}).get("description") or ""
+        verified_status = verify_body_match(
+            description, actual_desc, strict_crlf=strict_verify
+        )
+        if verified_status == "mismatch":
+            mismatch_diff = unified_diff_text(
+                description, actual_desc, label=f"{key} (intended vs stored)"
+            )
+            print(
+                f"Error: post-write verification failed for {key}; stored "
+                "description does not match intended payload.",
+                file=sys.stderr,
+            )
+            if mismatch_diff:
+                print(mismatch_diff.rstrip("\n"), file=sys.stderr)
+            if backup_path is not None:
+                print(
+                    f"Raw pre-write backup preserved at: {backup_path}",
+                    file=sys.stderr,
+                )
+            if _output_format(args) == "json":
+                fail_out: dict[str, object] = {
+                    "issue": key,
+                    "updated_fields": updated_fields,
+                    "verified": "mismatch",
+                    "diff": mismatch_diff,
+                }
+                if backup_path is not None:
+                    fail_out["backup_file"] = str(backup_path)
+                print(json.dumps(fail_out, ensure_ascii=False))
+            sys.exit(1)
+        if verified_status == "crlf_normalized":
+            print(
+                f"Note: {key} stored description matches after CRLF/LF "
+                "line-ending normalization.",
+                file=sys.stderr,
+            )
 
     cache_dir = resolve_cache_dir(args.dir, server=args.server)
     invalidate(key, cache_dir)
@@ -2243,7 +2472,12 @@ def cmd_update(args) -> None:
             f"Updated {key} fields {updated_fields}; cache entry invalidated.",
             file=sys.stderr,
         )
-    _emit(args, client, {"issue": key, "updated_fields": updated_fields})
+    live_out: dict[str, object] = {"issue": key, "updated_fields": updated_fields}
+    if verified_status is not None:
+        live_out["verified"] = verified_status
+    if backup_path is not None:
+        live_out["backup_file"] = str(backup_path)
+    _emit(args, client, live_out)
 
 
 # --------------------------------------------------------------------------- #
@@ -3206,7 +3440,26 @@ def _build_parser(
     p_update.add_argument("--description-file", metavar="PATH", default=None,
                           help="Markdown file whose contents replace the issue "
                                "description. Use '-' to read from stdin; "
-                               "use --from jira for raw Jira wiki markup.")
+                               "use --from html/jira for raw HTML or Jira wiki.")
+    p_update.add_argument("--replace-file", metavar="PATH", default=None,
+                          help="JSON array of {\"old\": ..., \"new\": ...} surgical "
+                               "replacements applied to the live description "
+                               "(mutually exclusive with --description-file).")
+    p_update.add_argument("--replace-old", metavar="STR", default=None,
+                          help="Single exact snippet to replace in the live description "
+                               "(pair with --replace-new).")
+    p_update.add_argument("--replace-new", metavar="STR", default=None,
+                          help="Replacement text for --replace-old.")
+    p_update.add_argument("--expected-updated", metavar="TIMESTAMP", default=None,
+                          help="Optimistic concurrency check: abort (exit 6) if "
+                               "fields.updated differs from TIMESTAMP.")
+    p_update.add_argument("--backup-dir", metavar="DIR", default=None,
+                          help="Directory for raw pre-write description backups "
+                               "(default: <cache>/backups/).")
+    p_update.add_argument("--no-verify", action="store_true",
+                          help="Skip post-write GET description verification.")
+    p_update.add_argument("--strict-verify", action="store_true",
+                          help="Fail post-write verification if only CRLF/LF line endings differ.")
     p_update.add_argument("--priority", default=None,
                           help="One of: Blocker, Critical, Major, Minor, Trivial.")
     p_update.add_argument("--label", action="append", dest="labels", metavar="LABEL",
