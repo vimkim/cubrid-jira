@@ -20,7 +20,8 @@ uv run pytest -m live
 ```
 
 `uv run pytest` runs the unit and mocked-integration tests in a few seconds.
-`-m live` adds tests that read from `jira.cubrid.org`. They never write.
+`-m live` adds read-only tests against `jira.cubrid.org` and `jira.cubrid.com`
+(skipping `.com` tests when credentials are not configured). They never write.
 
 `tests/test_docs_examples.py` parses every `cubrid-jira` command in the `sh`,
 `bash`, and `console` code blocks of the README and the user docs. If you rename

@@ -9,8 +9,8 @@ Commands fall into three groups:
 | Group | Subcommands | Credentials | `--yes` |
 |---|---|---|---|
 | Read | `search`, `jql`, `attachment`, `lint`, `comment-list`, `cubrid-jira-kanban` | Optional for `search`, `jql`, `attachment`, and `lint`. Required for the others. | Not used |
-| Field write | `create`, `comment`, `comment-update`, `comment-delete`, `link`, `unlink`, `transition`, `assign`, `update` | Required to send | Required to send |
-| Structural write | `convert-to-issue`, `convert-to-subtask`, `reparent` | Required to send | Required to send |
+| Field write | `create`, `comment`, `comment-update`, `comment-delete`, `link`, `unlink`, `transition`, `assign`, `update`, `attachment-upload` | Required to send | Required to send |
+| Structural write | `convert-to-issue`, `convert-to-subtask`, `reparent` (`.org` only in Phase 1) | Required to send | Required to send |
 
 For output shapes and exit codes, see
 [Output and exit codes](output-and-exit-codes.md). For credentials, servers,
@@ -33,6 +33,7 @@ cubrid-jira search https://jira.cubrid.org/browse/CBRD-26463
 cubrid-jira search CBRD-26463 --no-recurse
 cubrid-jira search CBRD-26463 --cache-only
 cubrid-jira search RND-2851 --server http://jira.cubrid.com
+cubrid-jira-com search RND-2534 --raw-description --output json
 ```
 
 | Flag | Default | Meaning |
@@ -40,9 +41,12 @@ cubrid-jira search RND-2851 --server http://jira.cubrid.com
 | `issue` | | An issue key or a full browse URL. A `.com` browse URL selects `jira.cubrid.com`. |
 | `--no-recurse` | off | Fetch only the requested issue. By default `search` also fetches one level of related issues into the cache. |
 | `--cache-only`, `--offline` | off | Print the cached Markdown without contacting JIRA. Fails if the issue is not cached. |
+| `--raw-description`, `--raw-body` | off | Fetch live and print the raw stored description untouched (useful for extracting HTML snippets before surgical `update`). Does not overwrite the Markdown cache. |
+| `--output {text,json}` | `text` | Output format for `--raw-description` (`json` prints `issue`, `updated`, `description`, and `server`). |
 | `--force` | | Deprecated. `search` already fetches live. |
 | `-d`, `--dir DIR` | see [cache](setup.md#where-files-go) | Cache directory. |
 | `--server URL` | `https://jira.cubrid.org` | JIRA installation. |
+| `--profile {org,com}` | inferred | Server profile (`org` or `com`). Pinned binaries (`cubrid-jira-org`, `cubrid-jira-com`) fix this automatically. |
 
 A normal `search` fetches the issue, overwrites `<KEY>.md` in the cache, and
 prints the fresh Markdown. If the fetch fails, it exits nonzero and does not
@@ -79,6 +83,7 @@ is an HTTP 400 from the server and exits with code 5, not with zero results.
 cubrid-jira attachment CBRD-26463 --list
 cubrid-jira attachment CBRD-26463 --out ./attachments
 cubrid-jira attachment CBRD-26463 --max-bytes 52428800 --output json
+cubrid-jira-com attachment RND-2930 --list --filter '*.png'
 ```
 
 | Flag | Default | Meaning |
@@ -87,8 +92,10 @@ cubrid-jira attachment CBRD-26463 --max-bytes 52428800 --output json
 | `--list` | off | Print size, MIME type, and filename for each attachment. Download nothing. |
 | `--out DIR` | `<state>/attachments/<KEY>/` | Download directory. The CLI uses an explicit `--out` exactly as given. |
 | `--max-bytes N` | `5242880` (5 MiB) | Skip any attachment larger than `N` bytes. The CLI counts received bytes, so a server that reports a wrong size cannot bypass the limit. Skipped files still appear in the manifest. |
+| `--filter GLOB` | none | Only list or download attachments whose filename matches `GLOB`. |
 | `--output {text,json}` | `text` | `text` prints one `[OK]` or `[SKIP]` line per file. `json` prints the manifest as one object. |
 | `--server URL` | `https://jira.cubrid.org` | JIRA installation. |
+| `--profile {org,com}` | inferred | Server profile (`org` or `com`). |
 
 The CLI keeps only the basename of each server-supplied filename, so a name
 such as `../../x` cannot write outside the download directory. When two
@@ -200,7 +207,8 @@ All write commands accept these flags:
 | `--yes` | off | Send the requests. Without it the command is a dry run. |
 | `--dry-run` | on unless `--yes` | Print the planned requests. This is already the default. |
 | `--output {text,json}` | `text` | `json` prints exactly one JSON object on stdout. |
-| `--server URL` | `https://jira.cubrid.org` | JIRA installation. Use `http://jira.cubrid.com` for `RND` issues. |
+| `--server URL` | `https://jira.cubrid.org` | JIRA installation. Use `http://jira.cubrid.com` for `RND` issues (or invoke `cubrid-jira-com`). |
+| `--profile {org,com}` | inferred | Server profile (`org` or `com`). |
 | `-d`, `--dir DIR` | see [cache](setup.md#where-files-go) | Cache directory to update or invalidate after the write. |
 
 ### Field writes
@@ -212,9 +220,11 @@ cubrid-jira create         --project KEY --type TYPE --summary TEXT
                            [--label L ...] [--component C ...]
                            [--affects-version VER ...] [--affects-later-versions]
                            [--link-relates KEY] [--link-blocks KEY]
-                           [--field FIELD=VALUE ...] [--from {markdown,jira}]
-cubrid-jira comment        ISSUE --body-file PATH [--from {markdown,jira}]
-cubrid-jira comment-update ISSUE --id COMMENT-ID --body-file PATH [--from {markdown,jira}]
+                           [--no-defaults] [--refresh-meta] [--no-createmeta]
+                           [--field FIELD=VALUE ...] [--from {markdown,html,jira}]
+                           [--body-format {auto,jira,html}]
+cubrid-jira comment        ISSUE --body-file PATH [--from {markdown,html,jira}] [--body-format {auto,jira,html}]
+cubrid-jira comment-update ISSUE --id COMMENT-ID --body-file PATH [--from {markdown,html,jira}] [--body-format {auto,jira,html}]
 cubrid-jira comment-delete ISSUE --id COMMENT-ID
 cubrid-jira link           ISSUE --type {Blocks,Cloners,Duplicate,Relates} --to KEY
 cubrid-jira unlink         ISSUE (--to KEY [--type TYPE] | --link-id ID)
@@ -223,11 +233,16 @@ cubrid-jira transition     ISSUE [--to NAME] [--resolution NAME]
                            [--fix-version VER ...]
 cubrid-jira assign         ISSUE --to USER
 cubrid-jira update         ISSUE [--summary TEXT] [--description-file PATH]
+                           [--replace-file PATH | --replace-old STR --replace-new STR]
+                           [--expected-updated TS] [--backup-dir DIR]
+                           [--no-verify] [--strict-verify]
                            [--priority NAME] [--label L ...] [--component C ...]
                            [--affects-version VER ...]
                            [--affects-later-versions | --no-affects-later-versions]
                            [--fix-version VER ...]
-                           [--field FIELD=VALUE ...] [--from {markdown,jira}]
+                           [--field FIELD=VALUE ...] [--from {markdown,html,jira}]
+                           [--body-format {auto,jira,html}]
+cubrid-jira attachment-upload ISSUE --file PATH [--file PATH ...]
 ```
 
 #### `create`
@@ -259,10 +274,15 @@ cubrid-jira create --project CBRD --type "Correct Error" --summary "shared bug s
   defects and specific patch/backport regressions. The CLI rejects
   `--affects-later-versions` on non-`CBRD` projects or without a valid starting
   major version in dry-run mode too.
-- `--priority` is set by a second request. The `CBRD` create screen rejects
-  `priority` with HTTP 400, so the CLI sends the POST without it and then a
-  `PUT /rest/api/2/issue/<key>` that sets only the priority. The dry run shows
-  both requests.
+- `--priority` is sent in a follow-up `PUT` on `CBRD` (where the create screen
+  rejects `priority` with HTTP 400), or included inline in the create `POST`
+  when `createmeta` shows `priority` on the project's create screen (such as
+  `RND`). The dry run shows the exact request sequence.
+- `create` validates issue types and required fields against cached
+  `createmeta` (`--refresh-meta` refreshes it; `--no-createmeta` skips it),
+  resolving localized issue types (such as `부작업` → `Sub-task` id `5` on
+  `jira.cubrid.com`) before sending. Use `--no-defaults` to ignore
+  `defaults.toml`.
 - `--link-relates` and `--link-blocks` send one link request each, in that
   order, after the priority request.
 - `--priority` accepts `Blocker`, `Critical`, `Major`, `Minor`, or `Trivial`.
@@ -415,6 +435,27 @@ cubrid-jira update CBRD-XXXXX --fix-version guava
   in `cubrid-jira search` before narrowing `Affects Version/s` on an existing
   issue so JIRA does not reject patch-only edits or re-add major versions.
 - `--description-file -` reads the description from stdin.
+- **Surgical JEditor/text edits (`--replace-file`, `--replace-old`/`--replace-new`)**:
+  reads the current issue (`description` and `updated`), backs up the untouched
+  raw description into `--backup-dir` (`<cache>/backups/` by default) before
+  writing, verifies each replacement `old` snippet matches **exactly once**,
+  checks `--expected-updated` (exiting with code `6` on mismatch), and runs a
+  post-write `GET` verification (`--no-verify` skips it; CRLF-only
+  normalizations report `verified: "crlf_normalized"` and pass unless
+  `--strict-verify` is set).
+
+#### `attachment-upload`
+
+`attachment-upload` attaches one or more files to an issue. Before uploading, it
+checks `/rest/api/2/attachment/meta` for `enabled` and `uploadLimit`, warns on
+duplicate filenames, and sends multipart `form-data` with
+`X-Atlassian-Token: no-check`. For image MIME types, JSON and text output
+include a ready-to-embed `<img src="...">` snippet (`img_html`).
+
+```sh
+cubrid-jira-com attachment-upload RND-XXXXX --file diagram.png --output json
+cubrid-jira-com attachment-upload RND-XXXXX --file diagram.png --yes
+```
 
 ### Set any field with `--field`
 
@@ -452,11 +493,14 @@ curl -u "$CUBRID_JIRA_USER:$CUBRID_JIRA_PASSWORD" \
   | jq '.projects[0].issuetypes[0].fields["customfield_210565"].allowedValues'
 ```
 
-### Markdown bodies
+### Markdown and HTML bodies
 
-`--body-file` and `--description-file` take Markdown by default. The CLI
-converts Markdown to Jira wiki markup with pandoc before it sends the body.
-Pass `--from jira` when the file already contains Jira wiki markup.
+`--body-file` and `--description-file` take Markdown by default. On
+`jira.cubrid.org`, Markdown converts to Jira wiki markup via pandoc. On
+`jira.cubrid.com`, Markdown converts to JEditor HTML (or pass `--body-format`
+to override). Pass `--from html` to send raw JEditor HTML without conversion, or
+`--from jira` when the file already contains Jira wiki markup. Note: the inline
+`{{ }}` spacing guard runs only on Jira wiki bodies, not JEditor HTML.
 
 The conversion handles these cases:
 
@@ -516,7 +560,10 @@ The conversion handles these cases:
   always prints JIRA tables as pipe tables, so a body you read can be edited and
   written back.
 
-### Structural writes
+### Structural writes (`.org` only in Phase 1)
+
+These commands change an issue's type or parent on `jira.cubrid.org` (`com`
+rejects them with exit code 1):
 
 These commands change an issue's type or parent:
 

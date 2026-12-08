@@ -160,3 +160,33 @@ parent. Run the `convert-to-subtask` command that the warning prints, once.
    ```
 
 Files over the limit show as `[SKIP]` in the output and are not downloaded.
+
+## Surgically edit a `jira.cubrid.com` JEditor HTML issue
+
+1. Read the raw description and `updated` timestamp:
+
+   ```sh
+   cubrid-jira-com search RND-XXXXX --raw-description --output json
+   ```
+
+2. Write a patch file `patch.json` (`[{"old": "<h2>Old</h2>", "new": "<h2>New</h2>"}]`),
+   preview with CAS protection (`--expected-updated`), and send:
+
+   ```sh
+   cubrid-jira-com update RND-XXXXX --replace-file patch.json \
+     --expected-updated "2026-12-08T01:00:00.000+0000" --output json
+   cubrid-jira-com update RND-XXXXX --replace-file patch.json \
+     --expected-updated "2026-12-08T01:00:00.000+0000" --yes --output json
+   ```
+
+## Upload an image and embed it in JEditor HTML
+
+1. Preview and upload the attachment:
+
+   ```sh
+   cubrid-jira-com attachment-upload RND-XXXXX --file diagram.png --output json
+   cubrid-jira-com attachment-upload RND-XXXXX --file diagram.png --yes --output json
+   ```
+
+   Use the returned `img_html` value inside your `--from html` body or surgical
+   patch.

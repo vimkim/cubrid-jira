@@ -27,8 +27,10 @@ A write command without `--yes` prints the plan:
 ```
 
 `requests` lists every request the live run would send, in order, with
-`method`, `url`, and `body`. A `create` with `--priority` and two links returns
-four requests. A `reparent` returns six wizard POSTs.
+`method`, `url`, and `body`. When `defaults.toml` supplies any default values,
+`"defaults_applied"` lists them cleanly alongside the plan or result. A `create`
+with `--priority` and two links returns four requests. A `reparent` returns six
+wizard POSTs.
 
 ### Live shapes
 
@@ -42,7 +44,8 @@ four requests. A `reparent` returns six wizard POSTs.
 | `unlink` | `{"deleted": true, "link": {"id": "490846", "type": "Relates", "direction": "outward", "issue": "CBRD-1", "other": "CBRD-2"}}`. The dry-run plan carries the same `link` object next to `requests`. |
 | `transition --to` | `{"issue": "CBRD-1", "transition_id": "21", "to": "In Progress"}` |
 | `assign` | `{"issue": "CBRD-1", "assignee": "jdoe"}`. `assignee` is `null` after `--to ""`. |
-| `update` | `{"issue": "CBRD-1", "updated_fields": ["description", "summary"]}` |
+| `update` | `{"issue": "CBRD-1", "updated_fields": ["description", "summary"]}`. Surgical updates add `"updated"`, `"verified"` (`true`, `"crlf_normalized"`, or `false`), and optional `"backup_path"`. |
+| `attachment-upload` | `{"issue": "RND-1", "uploaded": [{"filename", "size", "mimeType", "id", "content", "img_html"}]}` (`img_html` present when `mimeType` starts with `image/`). |
 | `convert-to-issue` | `{"issue": "CBRD-1", "type": "Task", "previous_parent": "CBRD-X"}` |
 | `convert-to-subtask` | `{"issue": "CBRD-1", "parent": "CBRD-Y", "type": "Sub-task"}` |
 | `reparent` | `{"issue": "CBRD-1", "from_parent": "CBRD-X", "to_parent": "CBRD-Y"}` |
@@ -91,6 +94,7 @@ command per unsent request.
 | 3 | HTTP 403. The account lacks permission. | Ask a JIRA admin or use another account. |
 | 4 | HTTP 404. The issue or resource does not exist. | Check the key and the `--server`. |
 | 5 | HTTP 400. JIRA rejected the request. stderr prints JIRA's `errors` and `errorMessages`. | Fix the field values. A malformed JQL query also exits 5. |
+| 6 | Optimistic concurrency (CAS) conflict on `update --expected-updated`. `--output json` emits `{"conflict": true, "issue", "expected_updated", "actual_updated"}`. | Re-read the issue (`search --raw-description`), inspect the remote changes, and re-apply your patch against the new `updated` timestamp. |
 
 Every command maps HTTP errors to these codes, including each Convert wizard
 step. `search` maps a failure of the issue you asked for. It skips a related

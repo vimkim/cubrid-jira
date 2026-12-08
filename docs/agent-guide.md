@@ -6,21 +6,24 @@ agent that changes this repository's code reads [`CLAUDE.md`](../CLAUDE.md).
 ## Contract
 
 ```text
-command      cubrid-jira <subcommand> [args]; `cubrid-jira <subcommand> --help` lists flags
+command      cubrid-jira <subcommand> [args]; also cubrid-jira-org and cubrid-jira-com
 reads        search KEY | jql "QUERY" | attachment KEY | comment-list KEY | transition KEY
              | lint FILE|KEY
              GET only. Run them freely.
 writes       create | comment | comment-update | comment-delete | link | unlink | transition --to
-             | assign | update | convert-to-issue | convert-to-subtask | reparent
+             | assign | update | attachment-upload
+             | convert-to-issue | convert-to-subtask | reparent (.org only in Phase 1)
 gate         a write without --yes is a dry run: it prints the plan and sends nothing
-credentials  CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD, else ~/.netrc. No prompt.
-             search, jql, and attachment fall back to anonymous.
-             Every other command needs them, dry runs included.
+credentials  org: CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD, else ~/.netrc. No prompt.
+             com: CUBRID_JIRA_COM_USER + CUBRID_JIRA_COM_PASSWORD, else ~/.netrc.
+                  (global CUBRID_JIRA_* env vars ignored on .com unless CUBRID_JIRA_ALLOW_GLOBAL_ENV=1)
+             search, jql, and attachment fall back to anonymous on .org.
+             Every other command and all .com commands need credentials, dry runs included.
 stdout       the result. With --output json: exactly one JSON object.
 stderr       progress, dry-run banners, warnings, errors
-exit         0 ok | 1 generic | 2 HTTP 401 or usage error | 3 HTTP 403 | 4 HTTP 404 | 5 HTTP 400
-server       https://jira.cubrid.org by default (CBRD, CUBRIDQA).
-             RND issues: --server http://jira.cubrid.com. The key prefix does not pick the server.
+exit         0 ok | 1 generic | 2 HTTP 401 or usage error | 3 HTTP 403 | 4 HTTP 404 | 5 HTTP 400 | 6 CAS conflict
+server       https://jira.cubrid.org by default (CBRD, CUBRIDQA; use cubrid-jira-org to pin).
+             RND issues: use cubrid-jira-com or --server http://jira.cubrid.com.
 ```
 
 ## Send a write
@@ -63,6 +66,7 @@ user fixes the credentials. You run the command again only after they say so.
 | 3 | Report that the account lacks permission. |
 | 4 | Check the key and the server. An `RND` key on the default server is not found. |
 | 5 | JIRA rejected a field or a query. stderr holds JIRA's error messages. Fix the value and repeat the dry run. |
+| 6 | Optimistic concurrency (CAS) conflict on `update --expected-updated`. Re-read the issue (`search --raw-description`), inspect the newer `updated` timestamp, and re-apply the surgical edit. |
 
 `attachment` exits 5, not 4, for a missing key, because it finds the issue
 through a JQL query. Dry runs of

@@ -2,23 +2,26 @@
 
 ```text
 canonical binary    cubrid-jira <subcommand> [args…]
+                    entry points: cubrid-jira (default org) | cubrid-jira-org (pinned org) | cubrid-jira-com (pinned com)
 read                search (one issue by key, cache-first) | jql (list by query, live)
-                    | attachment (list/download issue attachments, live)
+                    | attachment (list/download issue attachments, live; --filter GLOB)
                     | lint (FILE: {{ }} touching a letter or digit after write conversion;
-                      KEY: description + comments as stored, live)
-field-write         create | comment | comment-list | comment-update | comment-delete | link | unlink | transition | assign | update
-structural-write    convert-to-issue | convert-to-subtask | reparent
-credentials         env CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD
-                    (no interactive prompt; falls back to ~/.netrc)
-                    reads (incl. attachment) fall back to anonymous access
+                      KEY: description + comments as stored, live; skipped for HTML bodies)
+field-write         create | comment | comment-list | comment-update | comment-delete | link | unlink | transition | assign | update | attachment-upload
+structural-write    convert-to-issue | convert-to-subtask | reparent  (.org only in Phase 1; refused on com exit 1)
+credentials         org: CUBRID_JIRA_USER + CUBRID_JIRA_PASSWORD → ~/.netrc
+                    com: CUBRID_JIRA_COM_USER + CUBRID_JIRA_COM_PASSWORD → ~/.netrc
+                         (ignores global CUBRID_JIRA_* unless CUBRID_JIRA_ALLOW_GLOBAL_ENV=1)
+                    (no interactive prompt; reads incl. attachment fall back to anonymous access)
 cache directory     $CUBRID_JIRA_DIR  ||  ~/.local/share/cubrid-jira/issues/
                     (default server is flat; alternates use <hostname>/)
 attachments dir     --out || <state>/attachments/[<alternate-host>/]<KEY>
+defaults file       $CUBRID_JIRA_DEFAULTS || ~/.config/cubrid-jira/defaults.toml (skip with --no-defaults)
 output (stdout)     markdown or JSON
 output (stderr)     status + errors
 machine-readable    add `--output json` to write subcommands, `jql`, or `lint`
                     → exactly one JSON object on stdout
-exit codes          0 ok | 1 generic | 2 401 or argparse usage error | 3 403 | 4 404 | 5 400
+exit codes          0 ok | 1 generic | 2 401 or argparse usage error | 3 403 | 4 404 | 5 400 | 6 CAS updated conflict
 ```
 
 ## Structural writes — convert / reparent
@@ -99,6 +102,14 @@ repair command per unsent link (failed one included). `--output json` keeps
 Priority and link failures share `_exit_after_partial_create` in `cli.py`;
 a priority failure lists all requested links as unsent.
 
+## Profiles, `jira.cubrid.com`, and `createmeta`
+
+- `profiles.py` defines `ORG_PROFILE` (`https://jira.cubrid.org`, `jira` body format, flat cache) and `COM_PROFILE` (`http://jira.cubrid.com`, `jeditor_html` body format, `jira.cubrid.com` cache namespace, `issuetype_aliases`). Pinned binaries (`cubrid-jira-org`, `cubrid-jira-com`) reject a conflicting `--server` or browse URL with exit `2` and warn on `stderr` for an opposing project key.
+- `defaults.py` loads `[servers.<profile>]` from `defaults.toml` (`$CUBRID_JIRA_DEFAULTS` or `~/.config/cubrid-jira/defaults.toml`); CLI flags override defaults, policy flags (`--yes`, `--no-createmeta`, `--server`, `--no-verify`, etc.) are blocked from defaults, and `--no-defaults` disables loading.
+- `jeditor.py` converts JEditor HTML ↔ Markdown cleanly (preserving `RND-2931`-style `je_wiki` coexistence). `update` supports `--from html` / `--body-format html`, surgical replacements (`--replace-file`, `--replace-old` + `--replace-new`) with CAS `--expected-updated` (exit `6` on mismatch), raw pre-write `--backup-dir`, and post-write verification (`verified: "crlf_normalized"` passes with a note unless `--strict-verify`).
+- `meta.py` validates `create` payloads against cached `createmeta` (`--refresh-meta`, `--no-createmeta`), resolves localized issuetype names (e.g. `부작업` → id `5`), checks required fields before dry-run/live `POST`, and sends `priority` inline on `create` when present on the project's create screen.
+- `attachment-upload` checks `/rest/api/2/attachment/meta` (`enabled`, `uploadLimit`), uploads multipart files with `X-Atlassian-Token: no-check`, and returns `img_html` for `image/*` files.
+
 ## Transition resolutions
 
 `transition` fetches `…/transitions?expand=transitions.fields`. If the chosen
@@ -122,21 +133,25 @@ transition that carries one `"resolution": {"required": bool, "allowed": [names]
 
 ```text
 cli.py        parent argparse + dispatch + payload builders
-http.py       JiraClient (basic-auth, dry-run, retries) + fetch_issue / search_issues / download_file (GET, auth when creds resolve, else anon; 401 fails fast → exit 2)
+profiles.py   ServerProfile registry (org/com), pinned entry-point & project-prefix checks; pure
+defaults.py   TOML defaults loader ($CUBRID_JIRA_DEFAULTS / defaults.toml); pure
+meta.py       createmeta parsing, issuetype alias resolution, required-field validation; pure
+patch.py      exact single-match substring replacements + CAS/CRLF verification helpers; pure
+http.py       JiraClient (basic-auth, multipart upload, dry-run, retries) + fetch_issue / search_issues / download_file (GET, auth when creds resolve, else anon; 401 fails fast → exit 2)
 session.py    SessionClient — JSESSIONID cookies + X-Atlassian-Token for wizard POSTs
 wizard.py     pure HTML parsing + form-payload builders for the Convert wizard
-markdown.py   Jira-wiki → markdown rendering; pure
+markdown.py   Jira-wiki + JEditor-HTML → markdown rendering; pure
+jeditor.py    HTML ↔ Markdown rendering/conversion + JEditor markup helpers; pure
 walk.py       recursive related-issue traversal + save_issue cache write
-auth.py       env → netrc → error credential resolution
-cache.py      cache dir resolve + prefix-safe invalidation
-server.py     server default + normalization + browse-URL inference
+auth.py       env (server-scoped on com) → netrc → error credential resolution
+cache.py      cache dir resolve + prefix-safe invalidation + createmeta cache
+server.py     server default + normalization (bare jira.cubrid.com → http://) + browse-URL inference
 legacy.py     deprecation shims for cubrid-jira-search / cubrid-jira-fetch
 ```
 
 Layering invariants (enforced by `tests/test_layering.py`):
 
-- `markdown.py` does **not** import `urllib` — rendering is pure.
-- `wizard.py`   does **not** import `urllib` — parsing is pure.
+- `markdown.py`, `jeditor.py`, `wizard.py`, `fields.py`, `profiles.py`, `defaults.py`, `patch.py`, and `meta.py` do **not** import `urllib` — rendering, parsing, and planning are pure (`fields`, `profiles`, `defaults`, `patch`, `meta` also never import `subprocess`).
 - `http.py`    does **not** import `subprocess` — no pandoc/process spawning.
 - `session.py` does **not** import `subprocess` — same rule as http.py.
 - `walk.py` is the only *library* module allowed to mix the HTTP and markdown
@@ -149,7 +164,7 @@ The legacy import path `cubrid_jira_fetcher` re-exports `cubrid_jira` and emits 
 
 ```sh
 uv run pytest              # unit + mocked integration (a few seconds)
-uv run pytest -m live      # also hits the real jira.cubrid.org (read-only)
+uv run pytest -m live      # also hits real jira.cubrid.org and jira.cubrid.com (read-only)
 ```
 
 ## User docs

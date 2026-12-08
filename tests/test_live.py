@@ -108,3 +108,77 @@ def test_reparent_roundtrip_against_live_server(capsys):
     after_parent = ((after.get("fields") or {}).get("parent") or {}).get("key")
     after_type = ((after.get("fields") or {}).get("issuetype") or {}).get("name")
     assert after_type == "Sub-task" and after_parent == original_parent
+
+
+@pytest.mark.live
+def test_live_com_jeditor_html_read():
+    from cubrid_jira.auth import resolve_credentials_optional
+    from cubrid_jira.http import fetch_issue
+    from cubrid_jira.markdown import format_issue_markdown
+
+    server = "http://jira.cubrid.com"
+    if resolve_credentials_optional(server) is None:
+        pytest.skip("jira.cubrid.com credentials not configured")
+
+    issue_2534 = fetch_issue("RND-2534", server=server)
+    assert issue_2534 is not None
+    md_2534 = format_issue_markdown(issue_2534, server=server)
+    assert "\\<h2>" not in md_2534
+    assert "RND-2534" in md_2534
+
+    issue_2930 = fetch_issue("RND-2930", server=server)
+    assert issue_2930 is not None
+    md_2930 = format_issue_markdown(issue_2930, server=server)
+    assert "\\<h2>" not in md_2930
+    assert "```bash" in md_2930 or "``` bash" in md_2930
+    assert "# 2. 컨테이너 풀 상한 및 가드 상태 확인" in md_2930
+
+
+@pytest.mark.live
+def test_live_com_wiki_coexistence_read():
+    from cubrid_jira.auth import resolve_credentials_optional
+    from cubrid_jira.http import fetch_issue
+    from cubrid_jira.markdown import format_issue_markdown
+
+    server = "http://jira.cubrid.com"
+    if resolve_credentials_optional(server) is None:
+        pytest.skip("jira.cubrid.com credentials not configured")
+
+    issue_2931 = fetch_issue("RND-2931", server=server)
+    assert issue_2931 is not None
+    md_2931 = format_issue_markdown(issue_2931, server=server)
+    assert "\\<h2>" not in md_2931
+    assert "요약" in md_2931
+
+
+@pytest.mark.live
+def test_live_com_createmeta_and_attachment_meta_read():
+    from cubrid_jira.auth import resolve_credentials_optional
+    from cubrid_jira.http import JiraClient
+    from cubrid_jira.meta import extract_project_meta, resolve_issue_type
+    from cubrid_jira.profiles import COM_PROFILE
+
+    server = "http://jira.cubrid.com"
+    creds = resolve_credentials_optional(server)
+    if creds is None:
+        pytest.skip("jira.cubrid.com credentials not configured")
+
+    client = JiraClient(server, *creds, dry_run=True)
+    raw_meta = client.request(
+        "GET",
+        "/rest/api/2/issue/createmeta?projectKeys=RND&expand=projects.issuetypes.fields",
+    )
+    assert isinstance(raw_meta, dict)
+    project_meta = extract_project_meta(raw_meta, "RND")
+    resolved = resolve_issue_type(
+        project_meta,
+        "Sub-task",
+        aliases=COM_PROFILE.issuetype_aliases,
+    )
+    assert resolved["id"] == "5"
+    assert resolved["subtask"] is True
+
+    att_meta = client.request("GET", "/rest/api/2/attachment/meta")
+    assert isinstance(att_meta, dict)
+    assert att_meta.get("enabled") is True
+

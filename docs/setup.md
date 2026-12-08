@@ -20,12 +20,14 @@ pipx install git+https://github.com/vimkim/cubrid-jira.git
 
 To upgrade, run the `uv tool install` command again with `--force`.
 
-The package installs four commands:
+The package installs six commands:
 
 | Command | Status |
 |---|---|
-| `cubrid-jira` | The main CLI. |
-| `cubrid-jira-kanban` | Your open tickets, grouped by status. |
+| `cubrid-jira` | The main CLI (defaults to `jira.cubrid.org`). |
+| `cubrid-jira-org` | Pinned to `https://jira.cubrid.org` (`org` profile; rejects `.com` URLs). |
+| `cubrid-jira-com` | Pinned to `http://jira.cubrid.com` (`com` profile, JEditor HTML, `createmeta`). |
+| `cubrid-jira-kanban` | Your open tickets on `.org`, grouped by status. |
 | `cubrid-jira-search` | Deprecated. Use `cubrid-jira search`. |
 | `cubrid-jira-fetch` | Deprecated bulk fetcher from before the 1.0 rename. |
 
@@ -61,8 +63,15 @@ Reads work anonymously on public projects. Writes, their dry runs,
 an account. The CLI looks
 for credentials in this order:
 
-1. The `CUBRID_JIRA_USER` and `CUBRID_JIRA_PASSWORD` environment variables.
-2. A `~/.netrc` entry for the server's hostname.
+1. Server-specific env vars on `jira.cubrid.com`: `CUBRID_JIRA_COM_USER` and
+   `CUBRID_JIRA_COM_PASSWORD`.
+2. Global env vars on `jira.cubrid.org` (and other hosts unless blocked):
+   `CUBRID_JIRA_USER` and `CUBRID_JIRA_PASSWORD`. Note: `jira.cubrid.com`
+   ignores global `CUBRID_JIRA_*` env vars unless
+   `CUBRID_JIRA_ALLOW_GLOBAL_ENV=1` is set, preventing `.org` passwords from
+   being sent over plain HTTP.
+3. A `~/.netrc` entry for the server's hostname (`machine jira.cubrid.org` or
+   `machine jira.cubrid.com`).
 
 It never prompts. If a command needs credentials and finds none, it exits with
 an error that says what to set.
@@ -73,6 +82,10 @@ A `~/.netrc` entry looks like this:
 machine jira.cubrid.org
   login your-jira-username
   password your-jira-password
+
+machine jira.cubrid.com
+  login your-rnd-username
+  password your-rnd-password
 ```
 
 Make the file readable only by you:
@@ -81,9 +94,8 @@ Make the file readable only by you:
 chmod 600 ~/.netrc
 ```
 
-The environment variables win for every server, including `jira.cubrid.com`.
-If your accounts differ between servers, leave the variables unset and add one
-`machine` entry per hostname.
+Leave `CUBRID_JIRA_USER` / `CUBRID_JIRA_PASSWORD` unset (or use
+`CUBRID_JIRA_COM_*` + `~/.netrc`) when your accounts differ between servers.
 
 > [!WARNING]
 > JIRA Server locks an account after a few failed logins and then demands a
@@ -99,16 +111,38 @@ from the issue key.
 
 | Server | Typical projects | How to select it |
 |---|---|---|
-| `https://jira.cubrid.org` | `CBRD`, `CUBRIDQA` | The default. |
-| `http://jira.cubrid.com` | `RND` | Add `--server http://jira.cubrid.com`, or pass a full `jira.cubrid.com` browse URL as the issue. |
+| `https://jira.cubrid.org` | `CBRD`, `CUBRIDQA` | The default (`cubrid-jira` or `cubrid-jira-org`). |
+| `http://jira.cubrid.com` | `RND` | Run `cubrid-jira-com`, add `--server jira.cubrid.com`, or pass a full `jira.cubrid.com` browse URL as the issue. |
 
 ```sh
-cubrid-jira search RND-2851 --server http://jira.cubrid.com
-cubrid-jira search http://jira.cubrid.com/browse/RND-2851
+cubrid-jira-com search RND-2534 --no-recurse
+cubrid-jira search RND-2534 --server http://jira.cubrid.com
+cubrid-jira search http://jira.cubrid.com/browse/RND-2534
 ```
 
-If `--server` and a browse URL name different servers, the command fails before
-it sends a request.
+Bare hostnames without a scheme are normalized (`jira.cubrid.com` → `http://jira.cubrid.com`).
+If `--server` and a browse URL (or a pinned command such as `cubrid-jira-com`)
+name different servers, the command fails with exit code 2 before it sends a
+request. An opposing project prefix (such as `CBRD-1` on `cubrid-jira-com`)
+prints a warning to stderr.
+
+## Per-server defaults (`defaults.toml`)
+
+You can set default values for `create`, `update`, and related flags per server
+profile in `~/.config/cubrid-jira/defaults.toml` (overridden by
+`$CUBRID_JIRA_DEFAULTS`):
+
+```toml
+[servers.com.create]
+labels = ["triaged"]
+
+[servers.com.create.fields]
+CUBRID = "None"
+```
+
+Explicit CLI flags override `defaults.toml`, `--no-defaults` disables loading it
+for one invocation, and safety flags (`--yes`, `--server`, `--no-createmeta`,
+`--no-verify`, etc.) cannot be set in `defaults.toml`.
 
 `RND` issues are not visible anonymously, so reads on `jira.cubrid.com` need an
 account there too. Add a `machine jira.cubrid.com` entry to `~/.netrc`.
@@ -140,6 +174,7 @@ Files for `jira.cubrid.org` sit directly in the cache directory, such as
 |---|---|
 | Issue Markdown | `<cache>/<KEY>.md`, or `<cache>/<host>/<KEY>.md` for other servers. |
 | Field-name map for `--field` | `<cache>/field-map.json`, or `<cache>/<host>/field-map.json`. |
+| Createmeta cache | `<cache>/<host>/createmeta/<PROJECT>.json` (or `<cache>/createmeta/<PROJECT>.json` for `.org`). |
 | Attachments | `$CUBRID_JIRA_DIR/attachments/<KEY>/` when the variable is set, else `~/.local/share/cubrid-jira/attachments/<KEY>/`. Other servers add a `<host>/` directory before the key. `--out DIR` overrides it. |
 
 ## Fix setup problems

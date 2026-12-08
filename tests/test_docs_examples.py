@@ -28,7 +28,7 @@ DOCS = [
     "docs/setup.md",
 ]
 CHECKED_FENCES = {"sh", "bash", "console"}
-PROGRAMS = {"cubrid-jira", "cubrid-jira-kanban"}
+PROGRAMS = {"cubrid-jira", "cubrid-jira-org", "cubrid-jira-com", "cubrid-jira-kanban"}
 SHELL_BREAKS = {"|", "||", "&", "&&", ";", "(", ")", ">", ">>", "<", "2>"}
 
 
@@ -109,11 +109,16 @@ def test_documented_command_parses(prog, argv, monkeypatch):
     if prog == "cubrid-jira-kanban":
         _parse_kanban(argv, monkeypatch)
         return
+    pinned = None
+    if prog == "cubrid-jira-org":
+        pinned = "org"
+    elif prog == "cubrid-jira-com":
+        pinned = "com"
     try:
-        cli._build_parser().parse_args(argv)
+        cli._build_parser(prog=prog, pinned_profile=pinned).parse_args(argv)
     except SystemExit as e:
         if e.code != 0:
-            pytest.fail(f"cubrid-jira {shlex.join(argv)} does not parse (exit {e.code})")
+            pytest.fail(f"{prog} {shlex.join(argv)} does not parse (exit {e.code})")
 
 
 @pytest.mark.parametrize("rel", DOCS)

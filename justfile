@@ -13,6 +13,8 @@ default:
 sync:
     uv tool install --reinstall .
     @"$(uv tool dir --bin)/cubrid-jira" --help >/dev/null
+    @"$(uv tool dir --bin)/cubrid-jira-org" --help >/dev/null
+    @"$(uv tool dir --bin)/cubrid-jira-com" --help >/dev/null
     @"$(uv tool dir --bin)/cubrid-jira-kanban" --help >/dev/null
     "{{just_executable()}}" install-skills
 
@@ -102,6 +104,8 @@ render-snapshot *args:
 # Run tests and check the local CLI starts (no live JIRA requests).
 check: test
     uv run cubrid-jira --help
+    uv run cubrid-jira-org --help >/dev/null
+    uv run cubrid-jira-com --help >/dev/null
 
 # Writes retain the CLI's dry-run default; --yes explicitly sends them.
 # Run any CLI command from this checkout: just run search CBRD-1 --no-recurse.

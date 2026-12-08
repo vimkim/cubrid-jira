@@ -20,10 +20,10 @@ prints the exact requests it would send and sends nothing until you add
 
 | You want to | Run |
 |---|---|
-| Read an issue as Markdown | `cubrid-jira search CBRD-27984` |
+| Read an issue as Markdown | `cubrid-jira search CBRD-27984` or `cubrid-jira-com search RND-2534` |
 | List issues that match a JQL query | `cubrid-jira jql "project = CBRD AND status = Open"` |
-| Download attachments, skipping huge files | `cubrid-jira attachment CBRD-27984 --list` |
-| See your open tickets by status | `cubrid-jira-kanban` |
+| List, download, or upload attachments | `cubrid-jira attachment CBRD-27984 --list` or `cubrid-jira-com attachment-upload RND-XXXXX --file diagram.png` |
+| See your open tickets by status (`.org`) | `cubrid-jira-kanban` |
 | Create, comment, link, assign, update, or transition | `cubrid-jira create`, `comment`, `link`, `assign`, `update`, `transition` |
 | Delete a link between two issues | `cubrid-jira unlink CBRD-XXXXX --to CBRD-YYYYY --type Relates` |
 | Move a sub-task to another parent | `cubrid-jira reparent CBRD-XXXXX --to CBRD-YYYYY` |
@@ -116,8 +116,8 @@ cubrid-jira comment CBRD-XXXXX --body-file note.md --yes
   CAPTCHA after a few failed logins. `cubrid-jira` exits with code 2 on the
   first HTTP 401 and never retries.
 - **Results and noise stay apart.** stdout carries only the result. Progress
-  and errors go to stderr. Exit codes 2, 3, 4, and 5 stand for HTTP 401, 403,
-  404, and 400. A usage error also exits 2.
+  and errors go to stderr. Exit codes 2, 3, 4, 5, and 6 stand for HTTP 401
+  (or usage error), 403, 404, 400, and CAS `updated` conflicts.
 - **Partial failures say how to finish.** If `create` makes the issue but a
   link request fails, stderr prints the new key and the exact `link` command
   that completes the job.
@@ -151,17 +151,22 @@ the 401 rule, the output streams, and what to do for each exit code.
 
 ## Two JIRA servers
 
-`jira.cubrid.org` is the default and hosts `CBRD`. `RND` issues live on
-`jira.cubrid.com`, which you select per command:
+`jira.cubrid.org` is the default (`cubrid-jira` or `cubrid-jira-org`) and hosts
+`CBRD`. `RND` issues live on `jira.cubrid.com` (JEditor HTML), which you can
+select with the dedicated `cubrid-jira-com` entry point or `--server`:
 
 ```sh
-cubrid-jira search RND-2851 --server http://jira.cubrid.com
+cubrid-jira-com search RND-2534 --no-recurse
+cubrid-jira search RND-2534 --server http://jira.cubrid.com
 ```
 
-`RND` issues are not visible without an account, so this server needs its own
-credentials. It serves only plain HTTP, so they travel unencrypted.
-`CUBRID_JIRA_USER` and `CUBRID_JIRA_PASSWORD` go to every server, so unset them
-and use one `~/.netrc` entry per host when your accounts differ. See
+`RND` issues are not visible without an account, so `jira.cubrid.com` needs its
+own credentials (`CUBRID_JIRA_COM_USER` / `CUBRID_JIRA_COM_PASSWORD`, or a
+`jira.cubrid.com` entry in `~/.netrc`; global `CUBRID_JIRA_*` env vars are
+ignored for `.com` by default). It serves only plain HTTP, so credentials travel
+unencrypted. `cubrid-jira-com` also validates `create` against cached
+`createmeta`, supports surgical HTML replacements (`update --replace-file` +
+`--expected-updated`), and supports `attachment-upload`. See
 [Pick the server](docs/setup.md#pick-the-server).
 
 ## Documentation

@@ -7,9 +7,14 @@ Read or update CUBRID JIRA issues with the `cubrid-jira` CLI.
 
 Before interpreting an issue's assignee or recommending work, apply the user's current instructions and any configured CUBRID workflow policy (such as the `cubrid-common` skill if installed). Establish the current user's identity once per task from explicit conversation context or `gh api user --jq .login`, and preserve the raw issue output separately from that interpretation.
 
+## Servers and entry points
+
+- Default (`cubrid-jira` or pinned `cubrid-jira-org`): `https://jira.cubrid.org` (`CBRD`, `CUBRIDQA`), Jira wiki markup.
+- `RND` / JEditor HTML (`cubrid-jira-com`, or `--server http://jira.cubrid.com`): uses `CUBRID_JIRA_COM_USER` / `CUBRID_JIRA_COM_PASSWORD` or `~/.netrc` (`machine jira.cubrid.com`), caches `createmeta` for required fields (`customfield_10012`, `labels`) and localized issue types (`부작업` → `Sub-task` id `5`), converts Markdown to JEditor HTML by default (with `--from html` and `--replace-file`/`--expected-updated` for surgical HTML edits), and supports `attachment-upload`.
+
 ## Preflight
 
-Verify `cubrid-jira` exists in PATH by running `command -v cubrid-jira`. If it does not exist, halt immediately and tell the user:
+Verify `cubrid-jira` exists in PATH by running `command -v cubrid-jira` (and `cubrid-jira-com` when working on `RND`). If it does not exist, halt immediately and tell the user:
 
 ```text
 Error: `cubrid-jira` is not installed.
@@ -106,7 +111,7 @@ Ensure every URL in material intended for other readers is accessible to those r
      --output json
    ```
 
-5. Read the live description with `cubrid-jira search TICKET_ID` and compare it with the approved dry-run converted payload. Allow only documented normalization, not missing or changed content. If search exposes only rendered text, compare headings, links, tables, code blocks, and meaning as applicable, and report that raw payload equality was not verified. Report the issue URL and comparison result. A mismatch is partial completion. Report the differences without silently rewriting the approved file or claiming publication is verified.
+5. Read the live description with `cubrid-jira search TICKET_ID` (or `cubrid-jira-com search TICKET_ID --raw-description` when verifying raw JEditor HTML on `jira.cubrid.com`) and compare it with the approved dry-run converted payload. Allow only documented normalization (such as CRLF/LF differences on `.com` reported as `verified: "crlf_normalized"`), not missing or changed content. If search exposes only rendered text, compare headings, links, tables, code blocks, and meaning as applicable, and report that raw payload equality was not verified. Report the issue URL and comparison result. A mismatch is partial completion. Report the differences without silently rewriting the approved file or claiming publication is verified.
 
 Without explicit or delegated authorization, stop after the dry-run and ask before adding `--yes`. If any command fails, report the exact error and do not claim that the issue was uploaded.
 
