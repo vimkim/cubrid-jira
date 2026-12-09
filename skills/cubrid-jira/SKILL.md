@@ -36,6 +36,21 @@ cubrid-jira search TICKET_ID
 
 Present the output as-is. Search contacts JIRA by default and refreshes the local cache. If the command fails after preflight, report the exact error rather than guessing.
 
+## PR lifecycle status transitions
+
+When tracking `CBRD` issues alongside GitHub PR lifecycle stages, apply forward-only transitions and check live offered transitions first (`cubrid-jira transition TICKET_ID --output json`, because unassigned issues do not offer `Start Analysis` or `Start Develop`):
+
+| PR lifecycle event | Eligible JIRA status | Transition | Target status |
+|---|---|---|---|
+| Draft PR created | `Confirmed` | `Start Analysis` | `Analysis` |
+| Draft → Open (`Ready`) | `Confirmed` or `Analysis` | `Start Develop` | `Develop` |
+| Open → Merged (`cleanup`) | `Confirmed`, `Analysis`, `Develop`, or `Handover` | See [Resolve an issue after its fix merges](#resolve-an-issue-after-its-fix-merges) | `Resolved` (`Fixed`) |
+
+Invariants:
+- Never move backward if the issue is already at or past the target status, and never auto-triage `Open` issues.
+- Never set, change, or clear `Planned Version(s)` (`customfield_210441`).
+- Authorized PR lifecycle workflows (`cubrid-pr-create` after publication confirmation and `cubrid-pr-flow` on Draft start / automatic `gh pr ready`) run the forward `Analysis` / `Develop` transitions best-effort without failing GitHub operations if JIRA errors or omits the transition; post-merge `Resolved` follows the fix route and approval rules below.
+
 ## Resolve an issue after its fix merges
 
 When a PR that fixes the issue merged normally, the issue's target is status `Resolved` with resolution `Fixed`, even when the issue skipped Analysis or Develop. Walk the fix route forward from the current status:

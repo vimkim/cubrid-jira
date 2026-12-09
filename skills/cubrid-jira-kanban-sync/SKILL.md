@@ -74,7 +74,7 @@ Apply these standard rules to each active issue:
 
 | Current status | Observed GitHub and JIRA evidence | Proposed status | JIRA transition |
 |---|---|---|---|
-| `Confirmed` | Open non-draft PR exists | `Develop` | `Start Develop` |
+| `Confirmed` or `Analysis` | Open non-draft PR exists | `Develop` | `Start Develop` |
 | `Confirmed` | Only open draft PR exists | `Analysis` | `Start Analysis` |
 | `Develop` | Engine and changed TC PRs pass team approval at current head, and only CI checks remain | `Handover` | `Accept the fix` |
 | Any active status | All target and backport PRs merged, and EPIC open sub-task count is `0` | `Resolved` (`Fixed`) | Walk to `Resolved` |
