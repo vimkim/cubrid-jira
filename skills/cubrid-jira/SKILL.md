@@ -49,7 +49,7 @@ When tracking `CBRD` issues alongside GitHub PR lifecycle stages, apply forward-
 Invariants:
 - Never move backward if the issue is already at or past the target status, and never auto-triage `Open` issues.
 - Never set, change, or clear `Planned Version(s)` (`customfield_210441`).
-- Authorized PR lifecycle workflows (`cubrid-pr-create` after publication confirmation and `cubrid-pr-flow` on Draft start / automatic `gh pr ready`) run the forward `Analysis` / `Develop` transitions best-effort without failing GitHub operations if JIRA errors or omits the transition; post-merge `Resolved` follows the fix route and approval rules below.
+- Authorized PR lifecycle workflows execute forward-only transitions automatically without failing GitHub operations if JIRA errors or omits a transition: `cubrid-pr-create` (after publication confirmation) and `cubrid-pr-flow` (Draft start) run `Confirmed → Analysis`; `cubrid-pr-flow` (`gh pr ready`) runs `Confirmed`/`Analysis → Develop`; and `/cubrid-pr-merge` Path A runs `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed --apply` right after merge (`Resolved (Fixed)`), skipping `--jira-resolve-fixed` when other open PRs or open EPIC sub-tasks remain.
 
 ## Resolve an issue after its fix merges
 
@@ -77,9 +77,7 @@ To set it on its own, run `cubrid-jira update TICKET_ID --fix-version guava`. Th
 
 `Resolve without fix` and `Ask Reconfirmation` record the issue as unfixed or send it back to the reporter, so they fit only an issue whose fix did not land. An issue already `Resolved` or `Closed` needs no transition. For any other status, such as `Open`, report the status and the listed transitions to the user.
 
-After `/cubrid-pr-merge`, `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed` previews this whole walk for the PR's tickets; `--apply` runs it. For tickets without `Fix Version/s`, it derives `guava` when the PR targets `develop` and accepts `--fix-version VERSION` for other base branches (failing closed before any transition if neither applies; existing `Fix Version/s` values are left untouched). Elsewhere, such as a TC-only change whose carrier engine PR closed unmerged, run each step with `cubrid-jira transition TICKET_ID --to NAME`.
-
-Every transition is a live JIRA write. Show the dry-run and send it (`--yes` or `--apply`) only when the user asks for it or approves it in this session.
+After `/cubrid-pr-merge` Path A merges an engine PR, `/cubrid-pr-merge` automatically runs `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed --apply` (resolving each ticket to `Resolved (Fixed)` while completing matching `work-tracker` items and removing implementation worktrees), omitting `--jira-resolve-fixed` when other open PRs or open EPIC sub-tasks remain. For tickets without `Fix Version/s`, it derives `guava` when the PR targets `develop` and accepts `--fix-version VERSION` for other base branches (failing closed before any transition if neither applies; existing `Fix Version/s` values are left untouched). Elsewhere—such as standalone `cubrid-jira transition` / `cleanup` invocations outside `/cubrid-pr-merge`, or a TC-only change whose carrier engine PR closed unmerged—show the dry-run and send live writes (`--yes` or `--apply`) only when the user asks or approves in this session.
 
 ## Affects Version/s and Planned Version(s) rules
 
