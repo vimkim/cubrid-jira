@@ -49,7 +49,7 @@ When tracking `CBRD` issues alongside GitHub PR lifecycle stages, apply forward-
 Invariants:
 - Never move backward if the issue is already at or past the target status, and never auto-triage `Open` issues.
 - Never set, change, or clear `Planned Version(s)` (`customfield_210441`).
-- Authorized PR lifecycle workflows execute forward-only transitions automatically without failing GitHub operations if JIRA errors or omits a transition: `cubrid-pr-create` (after publication confirmation) and `cubrid-pr-flow` (Draft start) run `Confirmed → Analysis`; `cubrid-pr-flow` (`gh pr ready`) runs `Confirmed`/`Analysis → Develop`; and `/cubrid-pr-merge` Path A runs `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed --apply` right after merge (`Resolved (Fixed)`), skipping `--jira-resolve-fixed` when other open PRs or open EPIC sub-tasks remain.
+- Authorized PR lifecycle workflows execute forward-only transitions automatically without failing GitHub operations if JIRA errors or omits a transition: `cubrid-pr-create` (after publication confirmation) and `cubrid-pr-flow` (Draft start) run `Confirmed → Analysis`; `cubrid-pr-flow` (`gh pr ready`) runs `Confirmed`/`Analysis → Develop`; and `/cubrid-pr-merge` Path A runs `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed --apply` right after merge, behind its [follow-up gate](#post-merge-follow-ups) (`Resolved (Fixed)`), skipping `--jira-resolve-fixed` when other open PRs or open EPIC sub-tasks remain.
 
 ## Resolve an issue after its fix merges
 
@@ -78,6 +78,14 @@ To set it on its own, run `cubrid-jira update TICKET_ID --fix-version guava`. Th
 `Resolve without fix` and `Ask Reconfirmation` record the issue as unfixed or send it back to the reporter, so they fit only an issue whose fix did not land. An issue already `Resolved` or `Closed` needs no transition. For any other status, such as `Open`, report the status and the listed transitions to the user.
 
 After `/cubrid-pr-merge` Path A merges an engine PR, `/cubrid-pr-merge` automatically runs `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed --apply` (resolving each ticket to `Resolved (Fixed)` while completing matching `work-tracker` items and removing implementation worktrees), omitting `--jira-resolve-fixed` when other open PRs or open EPIC sub-tasks remain. For tickets without `Fix Version/s`, it derives `guava` when the PR targets `develop` and accepts `--fix-version VERSION` for other base branches (failing closed before any transition if neither applies; existing `Fix Version/s` values are left untouched). Elsewhere—such as standalone `cubrid-jira transition` / `cleanup` invocations outside `/cubrid-pr-merge`, or a TC-only change whose carrier engine PR closed unmerged—show the dry-run and send live writes (`--yes` or `--apply`) only when the user asks or approves in this session.
+
+## Post-merge follow-ups
+
+After a merge, `@mhoh3963` or a reviewer may leave follow-up items on the PR (verify a scheduled test, file a defect, update the manual). `pr-final-merge-handoff cleanup` classifies them before it resolves, and the user decides each item's disposition (see `cubrid-pr-merge`).
+
+- **Record**: post every follow-up as a JIRA comment whose first line is `[post-merge-followups] CUBRID/cubrid#<PR>`, so tools can tell recorded from unrecorded (`cleanup --jira-followup-comment` posts it idempotently; by hand, use `cubrid-jira comment KEY --body-file FILE`). Verification items also become a `후속:` `work-tracker` item; defect, cross-team, and doc items become separate issues linked to the ticket with `cubrid-jira link --type Relates`.
+- **Resolved stays Resolved**: a `Resolved` ticket offers only `Need Something` (→ `Handover`) and `Need Backport` (→ `Backport`). Reaching `Develop` again takes two backward steps (`Resolved` → `Handover` → `Develop`), which `Never move backward` rules out, and it reopens a ticket that QA verifies against the build. Record the follow-ups in the comment instead.
+- **Hold the resolve** only when the original fix's own scope is unfinished (its fix still needs code under the same ticket). Leave the ticket in `Develop` or `Handover`, and write `보류(hold)` in the marker comment so `cubrid-jira-kanban-sync` stops proposing `Resolved`. `Fix Version/s` is set only at `Check in fix`, so a hold keeps the ticket out of `fixVersion`-based release tracking until it resolves.
 
 ## Affects Version/s and Planned Version(s) rules
 

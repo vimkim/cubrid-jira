@@ -89,6 +89,8 @@ Never apply backward or ambiguous transitions automatically. List these cases se
 - **`Analysis` with closed draft PRs**: Ticket is `Analysis`, and every linked draft PR closed without merge (`Stop work` to `Confirmed` vs keep `Analysis`).
 - **Partial merge or open backports**: Main `develop` PR merged, while release backport or follow-up PRs remain open.
 - **Merged EPIC with open sub-tasks**: Main EPIC PR merged, while one or more sub-tasks remain unresolved.
+- **Merged with a held resolve**: every PR merged, but the ticket has a `[post-merge-followups]` comment containing `보류(hold)` (read with `cubrid-jira search "$KEY"`). Do not propose `Resolved`; list the hold and its reason here instead.
+- **Merged with unrecorded follow-ups**: every PR merged and `pr-final-merge-handoff followups --since 14d --json` (when installed) lists the PR with state `unrecorded`. Keep the `Resolved` proposal in the table and add a warning to its row: the follow-ups should go through the `cleanup` gate (`/cubrid-pr-merge`) first, which records them and then resolves.
 - **`Open` with linked PRs**: `CBRD` tickets in `Open` require triage before moving to `Confirmed`. Non-`CBRD` projects such as `CUBRIDQA` may offer `Start Progress` to `In Progress`.
 
 ## 7. Preview transitions and request confirmation
