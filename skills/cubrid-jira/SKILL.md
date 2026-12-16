@@ -87,10 +87,16 @@ After a merge, `@mhoh3963` or a reviewer may leave follow-up items on the PR (ve
 - **Resolved stays Resolved**: a `Resolved` ticket offers only `Need Something` (→ `Handover`) and `Need Backport` (→ `Backport`). Reaching `Develop` again takes two backward steps (`Resolved` → `Handover` → `Develop`), which `Never move backward` rules out, and it reopens a ticket that QA verifies against the build. Record the follow-ups in the comment instead.
 - **Hold the resolve** only when the original fix's own scope is unfinished (its fix still needs code under the same ticket). Leave the ticket in `Develop` or `Handover`, and write `보류(hold)` in the marker comment so `cubrid-jira-kanban-sync` stops proposing `Resolved`. `Fix Version/s` is set only at `Check in fix`, so a hold keeps the ticket out of `fixVersion`-based release tracking until it resolves.
 
-## Affects Version/s and Planned Version(s) rules
+## Required and restricted CBRD fields (Affects Version/s, QA Scenario, Planned Version(s))
 
 `CBRD` requires `Affects Version/s` (`versions`) when creating a `Correct Error` issue or triaging it (`Open` -> `Confirmed`). `APIS` and `TOOLS` are exempt (they release only latest versions), and other issue types (`Improve Function/Performance`, `Refactoring`, `Task`, `Sub-task`, etc.) do not require it.
 
+Every new `CBRD` issue (all issue types, including `Correct Error`, `Task`, and `Sub-task`) also requires `QA Scenario` (`customfield_210565`, single-select). Omitting it fails `cubrid-jira create` dry-run validation (exit `1`) and live creation (`HTTP 400`).
+
+- **`QA Scenario` (`customfield_210565`, `CBRD` creation required, single-select):**
+  - `--field 'QA Scenario={"value":"Required"}'`: when the fix changes externally observable behavior (crash, wrong result, data loss, HA state change, SQL/CLI behavior).
+  - `--field 'QA Scenario={"value":"Not Required"}'`: when no externally observable behavior changes (diagnostic-only change, TC/CI housekeeping, or `[flaky]`/`[seems-broken]` TC sub-task).
+  - Raw ID `--field 'customfield_210565={"value":"Required"}'` also works; triage may revise the value later. Non-`CBRD` projects (`CUBRIDQA`, `RND`) do not use `QA Scenario`.
 - **Never set, change, or clear `Planned Version(s)` (`customfield_210441`)** during issue creation, updates, or transitions. Per company policy, only triage (`cubrid todo` or team lead `hornetmj`) has permission to touch `Planned Version(s)`.
 - Developers set only `Affects Version/s` (`versions` via `--affects-version`) and, for `CBRD` multi-version defects, `Affects Later Versions` (`customfield_214134` via `--affects-later-versions`), plus `Fix Version/s` (`fixVersions` via `--fix-version`) when resolving via `Check in fix`.
 - `cubrid-jira create` and `cubrid-jira update` enforce this by rejecting `customfield_210441` / `Planned Version(s)` in both dry-run and live (`--yes`) modes.
