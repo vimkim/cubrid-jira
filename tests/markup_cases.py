@@ -325,6 +325,23 @@ HOSTILE: tuple[LiteralCase, ...] = (
         "<p>앞 <tt>m{k}x</tt> 뒤</p>",
     ),
     LiteralCase(
+        "jira:hostile:escaped-braces-code-touching-hangul",
+        "앞{{m\\{k\\}x}}뒤",
+        "<p>앞 <tt>m{k}x</tt> 뒤</p>",
+    ),
+    LiteralCase(
+        "markdown:hostile:escaped-braces-env-before-hangul",
+        '`"PATH=$ENV{PATH}"`로',
+        '<p><tt>"PATH=$ENV{PATH}"</tt> 로</p>',
+        "markdown",
+    ),
+    LiteralCase(
+        "markdown:hostile:escaped-braces-cmake-var-before-hangul",
+        "`add_dependencies(... ${EP_TARGETS})`로",
+        "<p><tt>add_dependencies(... ${EP_TARGETS})</tt> 로</p>",
+        "markdown",
+    ),
+    LiteralCase(
         "jira:hostile:code-macro-on-one-line",
         "{code}print(a{{x}}b){code}",
         _CODE_PANEL.format("print(a{{x}}b)"),

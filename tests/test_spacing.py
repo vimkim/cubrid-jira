@@ -407,3 +407,51 @@ def test_emphasis_off_spaces_code_spans_and_leaves_marker_pairs_alone():
     assert normalize_jira_inline_spacing(text) == (
         "값 *굵게* 값 사용자 _이름_ 코드 한국 {{x}} 값 *강조* 값"
     )
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ('{{"PATH=$ENV\\{PATH\\}"}}로', '{{"PATH=$ENV\\{PATH\\}"}} 로'),
+        (
+            "{{add_dependencies(... $\\{EP_TARGETS\\})}}로",
+            "{{add_dependencies(... $\\{EP_TARGETS\\})}} 로",
+        ),
+        ("한글{{m\\{k\\}x}}뒤", "한글 {{m\\{k\\}x}} 뒤"),
+        ("{{a\\{b}}로", "{{a\\{b}} 로"),
+        ("{{a\\}b}}로", "{{a\\}b}} 로"),
+        ("한글{{a\\}}}", "한글 {{a\\}}}"),
+    ],
+)
+def test_normalize_spaces_code_spans_with_escaped_braces(text, expected):
+    assert normalize_jira_inline_spacing(text) == expected
+    assert find_markup_contacts(expected) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "my_table의 {{a\\{b\\}_이름}} 컬럼",
+        "{{a\\{b\\}c\\}}}로",
+        "{{a{b}c}}로",
+    ],
+)
+def test_normalize_escaped_braces_edge_cases_leave_text_alone(text):
+    assert normalize_jira_inline_spacing(text) == text
+
+
+def test_markdown_to_jira_body_spaces_code_spans_with_braces():
+    from conftest import PANDOC_HAS_JIRA
+    from cubrid_jira.markdown import markdown_to_jira_body
+    from cubrid_jira.spacing import check_inline_markup
+
+    if not PANDOC_HAS_JIRA:
+        pytest.skip("pandoc lacks Jira formats")
+
+    for md in (
+        '`"PATH=$ENV{PATH}"`로',
+        "`add_dependencies(... ${EP_TARGETS})`로",
+    ):
+        jira_body = markdown_to_jira_body(md)
+        assert jira_body.endswith(" 로\n"), jira_body
+        check_inline_markup(jira_body)

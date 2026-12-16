@@ -22,7 +22,9 @@ from dataclasses import dataclass
 
 HANGUL = r"[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]"
 
-CODE_SPAN_RE = re.compile(r"\{\{[^\n{}]*?[^\s{}]\}\}")
+# Escaped braces (\{, \}) appear inside {{...}} when pandoc converts
+# Markdown code spans containing literal braces (e.g. $ENV{PATH}, ${VAR}).
+CODE_SPAN_RE = re.compile(r"\{\{(?:\\[{}]|[^\n{}])*?[^\s{}]\}\}")
 EMPHASIS_RE = re.compile(
     r"""
     \*(?!\s)[^*\n]*?[^\s*]\*   |   # *bold*
