@@ -158,6 +158,56 @@ PLANNED_VERSION_POLICY_ERROR = (
     "Use --affects-version for Affects Version/s instead "
     "(or --fix-version when resolving via Check in fix)."
 )
+PLANNED_VERSION_COMMENT_RE = re.compile(
+    r"(?<![A-Za-z])planned\s+version(?:\(s\)|s)?(?![A-Za-z])",
+    re.IGNORECASE,
+)
+PLANNED_VERSION_COMMENT_SCOPE_RE = re.compile(
+    r"트리아지\s*참고|별도\s*배정|담당(?:자)?\s*미정|담당(?:자)?(?:는|은)?\s*트리아지|"
+    r"배정(?:은|과)\s*(?:트리아지|무관)|할당\s*요청\s*아님|"
+    r"제가\s*(?:담당|맡아)|직접\s*(?:담당|진행)|담당\s*진행\s*예정|본인\s*담당|"
+    r"(?<![A-Za-z])(?:triage[- ]only|unassigned|self[- ]assigned)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+AI_COMMENT_MARKER_RE = re.compile(
+    r"(?<![A-Za-z])AI\s*(?:작성|댓글|에이전트|생성|agent(?![A-Za-z]))|"
+    r"(?:\[|\()AI(?:\s*[/:\]\)]|(?![A-Za-z]))",
+    re.IGNORECASE,
+)
+
+
+def validate_planned_version_comment(
+    body: str,
+    *,
+    enforce_cbrd: bool,
+    allow_planned_version_comment: bool = False,
+) -> None:
+    """Require assignment scope and AI marker on org comments mentioning Planned Version."""
+    if not enforce_cbrd or allow_planned_version_comment:
+        return
+    if not PLANNED_VERSION_COMMENT_RE.search(body):
+        return
+    has_scope = bool(PLANNED_VERSION_COMMENT_SCOPE_RE.search(body))
+    has_ai = bool(AI_COMMENT_MARKER_RE.search(body))
+    if has_scope and has_ai:
+        return
+
+    missing: list[str] = []
+    if not has_scope:
+        missing.append(
+            "assignment scope (state whether this is triage-only/unassigned, "
+            "e.g. '트리아지 참고' / '담당자는 트리아지에서 별도 배정', "
+            "or self-assigned, e.g. '제가 맡아 진행할 예정')"
+        )
+    if not has_ai:
+        missing.append("AI-authored marker (e.g. '[AI 작성]' or '(AI 작성)')")
+    raise ValueError(
+        "Comment mentions Planned Version without "
+        + " and ".join(missing)
+        + ". Avoid requesting Planned Version on unassigned issues unless "
+        "explicitly asked; pass --allow-planned-version-comment for "
+        "human-authored or factual references."
+    )
 # A workflow validator (not the screen's `required` flag, which is false)
 # rejects this transition with HTTP 400 when the issue has no Fix Version/s.
 FIX_VERSION_REQUIRED_TRANSITIONS = frozenset({"check in fix"})
@@ -1564,6 +1614,17 @@ def cmd_comment(args) -> None:
         args.input_format,
         target_format=_target_body_format(args),
     )
+    try:
+        validate_planned_version_comment(
+            body_text,
+            enforce_cbrd=_active_profile(args).cbrd_policies,
+            allow_planned_version_comment=getattr(
+                args, "allow_planned_version_comment", False
+            ),
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     client = _make_client(args)
     resp = client.request(
@@ -1874,6 +1935,17 @@ def cmd_comment_update(args) -> None:
         allow_stdin=True,
         target_format=_target_body_format(args),
     )
+    try:
+        validate_planned_version_comment(
+            body_text,
+            enforce_cbrd=_active_profile(args).cbrd_policies,
+            allow_planned_version_comment=getattr(
+                args, "allow_planned_version_comment", False
+            ),
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     client = _make_client(args)
     client.request(
@@ -3502,6 +3574,14 @@ def _build_parser(
     p_comment.add_argument("--body-file", required=True, metavar="PATH",
                            help="Markdown file for the comment body; "
                                 "use --from jira for raw Jira wiki markup.")
+    p_comment.add_argument(
+        "--allow-planned-version-comment",
+        action="store_true",
+        default=False,
+        help="Bypass the Planned Version comment assignment-scope and "
+             "AI-marker guard on jira.cubrid.org (for human-authored or "
+             "factual references).",
+    )
     _add_body_input_flag(p_comment, "--body-file")
     _add_write_globals(p_comment, default_server=default_server, default_profile=pinned_profile)
     p_comment.set_defaults(func=cmd_comment)
@@ -3568,6 +3648,14 @@ def _build_parser(
         "--body-file", required=True, metavar="PATH",
         help="Markdown file for the new comment body; '-' reads stdin. "
              "Use --from jira for raw Jira wiki markup.",
+    )
+    p_comment_update.add_argument(
+        "--allow-planned-version-comment",
+        action="store_true",
+        default=False,
+        help="Bypass the Planned Version comment assignment-scope and "
+             "AI-marker guard on jira.cubrid.org (for human-authored or "
+             "factual references).",
     )
     _add_body_input_flag(p_comment_update, "--body-file")
     _add_write_globals(p_comment_update, default_server=default_server, default_profile=pinned_profile)

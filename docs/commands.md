@@ -223,8 +223,8 @@ cubrid-jira create         --project KEY --type TYPE --summary TEXT
                            [--no-defaults] [--refresh-meta] [--no-createmeta]
                            [--field FIELD=VALUE ...] [--from {markdown,html,jira}]
                            [--body-format {auto,jira,html}]
-cubrid-jira comment        ISSUE --body-file PATH [--from {markdown,html,jira}] [--body-format {auto,jira,html}]
-cubrid-jira comment-update ISSUE --id COMMENT-ID --body-file PATH [--from {markdown,html,jira}] [--body-format {auto,jira,html}]
+cubrid-jira comment        ISSUE --body-file PATH [--from {markdown,html,jira}] [--body-format {auto,jira,html}] [--allow-planned-version-comment]
+cubrid-jira comment-update ISSUE --id COMMENT-ID --body-file PATH [--from {markdown,html,jira}] [--body-format {auto,jira,html}] [--allow-planned-version-comment]
 cubrid-jira comment-delete ISSUE --id COMMENT-ID
 cubrid-jira link           ISSUE --type {Blocks,Cloners,Duplicate,Relates} --to KEY
 cubrid-jira unlink         ISSUE (--to KEY [--type TYPE] | --link-id ID)
@@ -312,6 +312,14 @@ Get a comment ID from `comment-list --output json`. `comment-update` reads the
 body from stdin when `--body-file` is `-`. `comment-delete` cannot be undone. In
 a live run it prints `# About to DELETE comment ...` on stderr before it sends
 the request.
+
+On `jira.cubrid.org` (`org` profile), `comment` and `comment-update` enforce a
+guard when the body mentions `Planned Version`: the comment must state both the
+assignment scope (for example, `트리아지 참고` / `담당자는 트리아지에서 별도 배정`
+for unassigned issues, or `제가 맡아 진행할 예정` when self-assigned) and an
+AI-authored marker (such as `[AI 작성]` or `(AI 작성)`). Pass
+`--allow-planned-version-comment` only for human-authored comments or factual
+references.
 
 #### `link`
 
@@ -484,6 +492,9 @@ cubrid-jira create --project CBRD --type Task --summary "Measure vacuum lag" \
 - `Planned Version(s)` (`customfield_210441`) is blocked by `create` and `update`
   per company policy (reserved for triage: `cubrid todo` / `hornetmj`). Use
   `--affects-version` for `Affects Version/s` (or `--fix-version` on `Check in fix`).
+  On `org`, `comment` and `comment-update` also require both assignment scope
+  and an AI-authored marker whenever `Planned Version` is mentioned (unless
+  `--allow-planned-version-comment` is passed).
 
 To find the allowed options of a select field, read the create metadata:
 

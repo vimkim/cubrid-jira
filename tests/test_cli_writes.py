@@ -2304,3 +2304,200 @@ def test_format_issue_markdown_renders_planned_version_label():
     })
     assert "| Planned Version | guava |" in rendered
     assert "| Target Version |" not in rendered
+
+
+# --------------------------------------------------------------------------- #
+# Planned Version comment guard (assignment scope + AI marker)
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("body", [
+    "minor 이슈이지만 Planned Version 을 guava 로 요청드립니다.",
+    "Planned Version을 guava로 요청드립니다.",
+])
+def test_comment_rejects_ambiguous_planned_version_body(
+    fake_server, tmp_path, monkeypatch, capsys, body, live
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    body_file = tmp_path / "note.md"
+    body_file.write_text(body, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "comment", "CBRD-9", "--body-file", str(body_file),
+            *(["--yes"] if live else []),
+        ])
+
+    assert exc.value.code == 1
+    assert fake_server.requests == []
+    err = capsys.readouterr().err
+    assert "assignment scope" in err
+    assert "AI-authored marker" in err
+
+
+def test_comment_rejects_planned_version_without_ai_marker(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    body_file = tmp_path / "note.md"
+    body_file.write_text(
+        "[트리아지 참고] Planned Version은 guava 후보로 참고 부탁드립니다. "
+        "(담당자는 트리아지에서 별도 배정 부탁드립니다.)",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main(["comment", "CBRD-9", "--body-file", str(body_file)])
+
+    assert exc.value.code == 1
+    assert fake_server.requests == []
+    err = capsys.readouterr().err
+    assert "AI-authored marker" in err
+    assert "assignment scope" not in err
+
+
+def test_comment_rejects_planned_version_without_scope(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    body_file = tmp_path / "note.md"
+    body_file.write_text(
+        "[AI 작성] minor 이슈이지만 Planned Version 을 guava 로 요청드립니다.",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main(["comment", "CBRD-9", "--body-file", str(body_file)])
+
+    assert exc.value.code == 1
+    assert fake_server.requests == []
+    err = capsys.readouterr().err
+    assert "assignment scope" in err
+    assert "AI-authored marker" not in err
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("body", [
+    (
+        "[AI 작성 / 트리아지 참고 - 담당자 별도 배정 요청] "
+        "Priority는 Minor이지만 develop CI의 flaky TC이므로 "
+        "Planned Version은 guava 후보로 참고 부탁드립니다. "
+        "(담당자는 트리아지에서 별도 배정 부탁드립니다.)"
+    ),
+    (
+        "[AI 작성 / 담당 진행 예정] 제가 맡아 진행할 예정입니다. "
+        "Planned Version을 guava로 설정 부탁드립니다."
+    ),
+])
+def test_comment_accepts_compliant_planned_version_templates(
+    fake_server, tmp_path, monkeypatch, body, live
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    body_file = tmp_path / "note.md"
+    body_file.write_text(body, encoding="utf-8")
+    if live:
+        fake_server.route(
+            "POST", "/rest/api/2/issue/CBRD-9/comment", response={"id": "77"},
+        )
+
+    main([
+        "comment", "CBRD-9", "--body-file", str(body_file),
+        *(["--yes"] if live else []),
+    ])
+
+    if live:
+        assert [r.method for r in fake_server.requests] == ["POST"]
+    else:
+        assert fake_server.requests == []
+
+
+def test_comment_update_enforces_planned_version_guard(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    bad_file = tmp_path / "bad.md"
+    bad_file.write_text(
+        "minor 이슈이지만 Planned Version 을 guava 로 요청드립니다.",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "comment-update", "CBRD-9", "--id", "1001",
+            "--body-file", str(bad_file), "--yes",
+        ])
+
+    assert exc.value.code == 1
+    assert fake_server.requests == []
+    assert "assignment scope" in capsys.readouterr().err
+
+    good_file = tmp_path / "good.md"
+    good_file.write_text(
+        "[AI 작성 / 트리아지 참고 - 담당자 별도 배정 요청] "
+        "Planned Version은 guava 후보로 참고 부탁드립니다. "
+        "(담당자는 트리아지에서 별도 배정 부탁드립니다.)",
+        encoding="utf-8",
+    )
+    fake_server.route("PUT", "/rest/api/2/issue/CBRD-9/comment/1001", response={})
+
+    main([
+        "comment-update", "CBRD-9", "--id", "1001",
+        "--body-file", str(good_file), "--yes",
+    ])
+    assert [r.method for r in fake_server.requests] == ["PUT"]
+
+
+def test_allow_planned_version_comment_bypasses_guard(
+    fake_server, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    body_file = tmp_path / "note.md"
+    body_file.write_text(
+        "Planned Version이 guava로 설정된 상태입니다.",
+        encoding="utf-8",
+    )
+    fake_server.route(
+        "POST", "/rest/api/2/issue/CBRD-9/comment", response={"id": "88"},
+    )
+    fake_server.route(
+        "PUT", "/rest/api/2/issue/CBRD-9/comment/88", response={},
+    )
+
+    main([
+        "comment", "CBRD-9", "--body-file", str(body_file),
+        "--allow-planned-version-comment", "--yes",
+    ])
+    main([
+        "comment-update", "CBRD-9", "--id", "88",
+        "--body-file", str(body_file),
+        "--allow-planned-version-comment", "--yes",
+    ])
+    assert [r.method for r in fake_server.requests] == ["POST", "PUT"]
+
+
+def test_comment_on_com_profile_skips_planned_version_guard(
+    fake_server, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    body_file = tmp_path / "note.md"
+    body_file.write_text(
+        "Planned Version 을 guava 로 요청드립니다.",
+        encoding="utf-8",
+    )
+
+    main([
+        "comment", "RND-1", "--profile", "com",
+        "--body-file", str(body_file),
+    ])
+    assert fake_server.requests == []
+
+
+def test_comment_without_planned_version_passes_unchanged(
+    fake_server, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    body_file = tmp_path / "note.md"
+    body_file.write_text("PR #9000 CI 확인 완료했습니다.", encoding="utf-8")
+
+    main(["comment", "CBRD-9", "--body-file", str(body_file)])
+    assert fake_server.requests == []
