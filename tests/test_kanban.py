@@ -137,18 +137,18 @@ def test_wide_terminal_displays_affects_version_column():
 
 
 def test_json_cli_preserves_issues_and_uses_selected_server(fake_server, capsys):
-    tickets = [issue("RND-1", "Develop"), issue("RND-2", "Open")]
+    tickets = [issue("RND-1", "Develop"), issue("RND-2", "Open"), issue("RND-3", "Analysis")]
     fake_server.route("GET", "", response={
-        "startAt": 0, "total": 2, "issues": tickets,
+        "startAt": 0, "total": 3, "issues": tickets,
     })
     kanban.main(["--output", "json", "--server", "http://jira.cubrid.com"])
     output = capsys.readouterr()
     assert output.err == ""
     assert len(output.out.splitlines()) == 1
     result = json.loads(output.out)
-    assert result["total"] == 2
-    assert [group["status"] for group in result["groups"]] == ["Open", "Develop"]
-    assert result["groups"][1]["issues"] == [tickets[0]]
+    assert result["total"] == 3
+    assert [group["status"] for group in result["groups"]] == ["Open", "Analysis", "Develop"]
+    assert result["groups"][2]["issues"] == [tickets[0]]
     request = fake_server.requests[0]
     assert request.url.startswith("http://jira.cubrid.com/rest/api/2/search?")
     assert request.headers["Authorization"].startswith("Basic ")

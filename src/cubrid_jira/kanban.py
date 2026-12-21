@@ -23,7 +23,7 @@ MY_ACTIVE_JQL = (
     "ORDER BY updated DESC, key ASC"
 )
 DISPLAY_FIELDS = "summary,status,issuetype,versions,assignee,updated"
-STATUS_ORDER = ("Open", "Reopened", "Confirmed", "Develop", "Test", "Handover")
+STATUS_ORDER = ("Open", "Reopened", "Confirmed", "Analysis", "Develop", "Test", "Handover")
 STATUS_COLORS = {
     "Open": "yellow",
     "Reopened": "yellow",
