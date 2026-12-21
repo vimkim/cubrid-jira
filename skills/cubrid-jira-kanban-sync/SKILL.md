@@ -57,7 +57,11 @@ For each ticket with linked PRs, collect live evidence:
    ```
 
    Do not treat aggregate `reviewDecision`, `mergeStateStatus`, or comment text as approval.
-   Only enlisted members of the GitHub `CUBRID/dev2` team gate the review. The checker lists other enlisted reviewers, such as another team's lead, with `[optional: not in CUBRID/dev2]`. Their silence or pending request does not block, but an explicit `CHANGES_REQUESTED` from them does. This copy matches `cubrid-common/scripts/cubrid-pr-approval-check` in `vimkim/my-cubrid-skills`. Update both together.
+   Only enlisted members of the GitHub `CUBRID/dev2` team gate the review. The checker lists other enlisted reviewers, such as another team's lead, with `[optional: not in CUBRID/dev2]`. Their silence or pending request does not block, but an explicit `CHANGES_REQUESTED` from them does.
+   In addition to checking `cubrid-pr-approval-check` at the current head, inspect:
+   - Whether enlisted `CUBRID/dev2` reviewers already submitted `APPROVED` on an earlier commit (with no newer `CHANGES_REQUESTED`) when `headRefOid` moved afterward due to a `develop` merge or conflict resolution (`(not at current head)`).
+   - Whether the PR already has at least one `/cubrid-pr-merge` or `@mhoh3963` force-merge request (an `@mhoh3963` force-merge request comment on the PR, or a `pr-final-merge-handoff` journal for that PR under `${XDG_STATE_HOME:-~/.local/state}/pr-final-merge-handoff/`).
+   This copy matches `cubrid-common/scripts/cubrid-pr-approval-check` in `vimkim/my-cubrid-skills`. Update both together.
 2. **Linked TC PRs**: For open `CUBRID/cubrid` PRs whose engine check passes, run `pr-final-merge-handoff plan --pr "$PR_NUMBER" --json` when available. Check that every changed `tc/pr-<N>` PR (`files_changed > 0`) is non-draft and passes approval.
 3. **CI checks**: Run `gh pr checks "$PR_NUMBER" --repo "$REPO"`. Use `cubrid-ci status "$PR_NUMBER"` when available and you need detailed `gha-ci` run freshness.
 4. **EPIC sub-tasks**: For `Development Subject` or parent tickets, count open sub-tasks:
@@ -74,10 +78,14 @@ Apply these standard rules to each active issue:
 
 | Current status | Observed GitHub and JIRA evidence | Proposed status | JIRA transition |
 |---|---|---|---|
-| `Confirmed` or `Analysis` | Open non-draft PR exists | `Develop` | `Start Develop` |
 | `Confirmed` | Only open draft PR exists | `Analysis` | `Start Analysis` |
-| `Develop` | Engine and changed TC PRs pass team approval at current head, and only CI checks remain | `Handover` | `Accept the fix` |
+| `Confirmed` or `Analysis` | Open non-draft PR exists, initial `CUBRID/dev2` team review is not yet approved (and no prior `/cubrid-pr-merge` or `@mhoh3963` force-merge request exists) | `Develop` | `Start Develop` |
+| `Confirmed`, `Analysis`, or `Develop` | Open non-draft PR where either (a) `/cubrid-pr-merge` or `@mhoh3963` force-merge was requested at least once on the PR, OR (b) enlisted `CUBRID/dev2` reviewers already `APPROVED` the engine PR and every changed `tc/pr-<N>` PR (with no newer `CHANGES_REQUESTED`), and the PR is waiting on conflict resolution, force-merge, CI, or re-review | `Handover` | `Start Develop` (if needed) → `Accept the fix` |
 | Any active status | All target and backport PRs merged, and EPIC open sub-task count is `0` | `Resolved` (`Fixed`) | Walk to `Resolved` |
+
+Clarifying `Develop` vs `Handover`:
+- **`Develop`**: currently in development or awaiting initial `CUBRID/dev2` team review approval (no prior `/cubrid-pr-merge` request).
+- **`Handover`**: initial team review approved or `/cubrid-pr-merge` / `@mhoh3963` force-merge requested at least once, now waiting on conflict resolution, force-merge, CI, or re-review.
 
 When walking a merged issue to `Resolved` (`Fixed`), follow [Resolve an issue after its fix merges](../cubrid-jira/SKILL.md#resolve-an-issue-after-its-fix-merges).
 

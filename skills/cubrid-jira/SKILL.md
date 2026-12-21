@@ -43,13 +43,15 @@ When tracking `CBRD` issues alongside GitHub PR lifecycle stages, apply forward-
 | PR lifecycle event | Eligible JIRA status | Transition | Target status |
 |---|---|---|---|
 | Draft PR created | `Confirmed` | `Start Analysis` | `Analysis` |
-| Draft → Open (`Ready`) | `Confirmed` or `Analysis` | `Start Develop` | `Develop` |
+| Draft → Open (`Ready`, active work or awaiting initial review) | `Confirmed` or `Analysis` | `Start Develop` | `Develop` |
+| Reviewed / Merge requested (waiting on CI, conflict, force-merge, or re-review) | `Confirmed`, `Analysis`, or `Develop` | `Start Develop` (if needed) → `Accept the fix` | `Handover` |
 | Open → Merged (`cleanup`) | `Confirmed`, `Analysis`, `Develop`, or `Handover` | See [Resolve an issue after its fix merges](#resolve-an-issue-after-its-fix-merges) | `Resolved` (`Fixed`) |
 
 Invariants:
 - Never move backward if the issue is already at or past the target status, and never auto-triage `Open` issues.
 - Never set, change, or clear `Planned Version(s)` (`customfield_210441`).
-- Authorized PR lifecycle workflows execute forward-only transitions automatically without failing GitHub operations if JIRA errors or omits a transition: `cubrid-pr-create` (after publication confirmation) and `cubrid-pr-flow` (Draft start) run `Confirmed → Analysis`; `cubrid-pr-flow` (`gh pr ready`) runs `Confirmed`/`Analysis → Develop`; and `/cubrid-pr-merge` Path A runs `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed --apply` right after merge, behind its [follow-up gate](#post-merge-follow-ups) (`Resolved (Fixed)`), skipping `--jira-resolve-fixed` when other open PRs or open EPIC sub-tasks remain.
+- `Develop` vs `Handover` boundary: `Develop` means active implementation or awaiting initial `CUBRID/dev2` team review approval; `Handover` means either initial `CUBRID/dev2` team review is already `APPROVED` on the engine PR and every changed `tc/pr-<N>` PR (with no newer `CHANGES_REQUESTED`) OR `/cubrid-pr-merge` / `@mhoh3963` force-merge has been requested at least once on the PR, and the PR is now waiting on CI, conflict resolution, force-merge, or re-review.
+- Authorized PR lifecycle workflows execute forward-only transitions automatically without failing GitHub operations if JIRA errors or omits a transition: `cubrid-pr-create` (after publication confirmation) and `cubrid-pr-flow` (Draft start) run `Confirmed → Analysis`; `cubrid-pr-flow` (`gh pr ready`) runs `Confirmed`/`Analysis → Develop`; `/cubrid-pr-merge` Path B (`pr-final-merge-handoff force-merge-request`) runs best-effort forward-only `Confirmed`/`Analysis`/`Develop → Handover` right after posting the `@mhoh3963` comment; and `/cubrid-pr-merge` Path A runs `pr-final-merge-handoff cleanup --pr PR --jira-resolve-fixed --apply` right after merge, behind its [follow-up gate](#post-merge-follow-ups) (`Resolved (Fixed)`), skipping `--jira-resolve-fixed` when other open PRs or open EPIC sub-tasks remain.
 
 ## Resolve an issue after its fix merges
 
