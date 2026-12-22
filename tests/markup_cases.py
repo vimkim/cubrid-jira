@@ -263,8 +263,9 @@ _EMPTY_NOFORMAT = _NOFORMAT_PANEL.format("")
 # Code text that is hostile to the inline fixers: underscores, stars, backticks
 # and braces inside code, prose with identifiers before it, and macros that
 # share a line with content. The oracle compares text inside code exactly, so a
-# space inserted into the code fails. Raw Jira braces at the inner edge of
-# code are not here: that is a known gap (see the follow-up issues).
+# space inserted into the code fails. An opening brace may end the code. Other
+# raw Jira braces at the inner edge of code are not here: Jira itself does not
+# render them as code ({{a\}}} closes at the first }}).
 HOSTILE: tuple[LiteralCase, ...] = (
     LiteralCase(
         "jira:hostile:underscore-code-after-snake-prose",
@@ -339,6 +340,17 @@ HOSTILE: tuple[LiteralCase, ...] = (
         "markdown:hostile:escaped-braces-cmake-var-before-hangul",
         "`add_dependencies(... ${EP_TARGETS})`로",
         "<p><tt>add_dependencies(... ${EP_TARGETS})</tt> 로</p>",
+        "markdown",
+    ),
+    LiteralCase(
+        "jira:hostile:escaped-opening-brace-at-code-end-touching-hangul",
+        "{{namespace cubxasl \\{}}에서",
+        "<p><tt>namespace cubxasl {</tt> 에서</p>",
+    ),
+    LiteralCase(
+        "markdown:hostile:opening-brace-at-code-end-before-hangul",
+        "`namespace cubxasl {`에서",
+        "<p><tt>namespace cubxasl {</tt> 에서</p>",
         "markdown",
     ),
     LiteralCase(

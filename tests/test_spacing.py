@@ -421,6 +421,9 @@ def test_emphasis_off_spaces_code_spans_and_leaves_marker_pairs_alone():
         ("{{a\\{b}}로", "{{a\\{b}} 로"),
         ("{{a\\}b}}로", "{{a\\}b}} 로"),
         ("한글{{a\\}}}", "한글 {{a\\}}}"),
+        ("{{namespace cubxasl \\{}}에서", "{{namespace cubxasl \\{}} 에서"),
+        ("앞{{f() \\{}}값{{b}}뒤", "앞 {{f() \\{}} 값 {{b}} 뒤"),
+        ("{{a\\{\\{}}7", "{{a\\{\\{}} 7"),
     ],
 )
 def test_normalize_spaces_code_spans_with_escaped_braces(text, expected):
@@ -440,6 +443,18 @@ def test_normalize_escaped_braces_edge_cases_leave_text_alone(text):
     assert normalize_jira_inline_spacing(text) == text
 
 
+def test_a_code_span_of_only_an_escaped_brace_is_still_refused():
+    """Jira shows ``{{\\{}} 값`` literally, so a space would only hide the problem."""
+    text = "{{\\{}}값"
+    assert normalize_jira_inline_spacing(text) == text
+    assert find_markup_contacts(text) != []
+
+
+def test_an_underscore_in_code_that_ends_in_a_brace_opens_no_emphasis():
+    text = "{{my_ns \\{}} 값_이름_값"
+    assert normalize_jira_inline_spacing(text) == "{{my_ns \\{}} 값 _이름_ 값"
+
+
 def test_markdown_to_jira_body_spaces_code_spans_with_braces():
     from conftest import PANDOC_HAS_JIRA
     from cubrid_jira.markdown import markdown_to_jira_body
@@ -451,6 +466,7 @@ def test_markdown_to_jira_body_spaces_code_spans_with_braces():
     for md in (
         '`"PATH=$ENV{PATH}"`로',
         "`add_dependencies(... ${EP_TARGETS})`로",
+        "`namespace cubxasl {`로",
     ):
         jira_body = markdown_to_jira_body(md)
         assert jira_body.endswith(" 로\n"), jira_body

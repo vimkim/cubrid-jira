@@ -24,7 +24,12 @@ HANGUL = r"[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]"
 
 # Escaped braces (\{, \}) appear inside {{...}} when pandoc converts
 # Markdown code spans containing literal braces (e.g. $ENV{PATH}, ${VAR}).
-CODE_SPAN_RE = re.compile(r"\{\{(?:\\[{}]|[^\n{}])*?[^\s{}]\}\}")
+# A span may end in \{ ("namespace x \{"), but not in \}: Jira closes it at the
+# first }}, which takes the escaped brace. A span of only \{ never renders, so it
+# is not matched and the detector still refuses it next to a letter or digit.
+CODE_SPAN_RE = re.compile(
+    r"\{\{(?:\\[{}]|[^\n{}])*?(?:[^\s{}]|(?<!\{\{)\\\{)\}\}"
+)
 EMPHASIS_RE = re.compile(
     r"""
     \*(?!\s)[^*\n]*?[^\s*]\*   |   # *bold*
