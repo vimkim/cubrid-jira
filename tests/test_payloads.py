@@ -426,3 +426,27 @@ def test_update_payload_fix_versions_empty_list_clears():
     assert build_update_payload(fix_versions=["guava"]) == {
         "fields": {"fixVersions": [{"name": "guava"}]},
     }
+
+
+def test_update_payload_planned_versions_shape():
+    assert build_update_payload(planned_versions=[]) == {
+        "fields": {"customfield_210441": []},
+    }
+    assert build_update_payload(planned_versions=["guava"]) == {
+        "fields": {"customfield_210441": [{"name": "guava"}]},
+    }
+
+
+def test_update_payload_combined_versions_huckleberry_promotion():
+    out = build_update_payload(
+        affects_versions=["11.4", "guava"],
+        fix_versions=["guava"],
+        planned_versions=["guava"],
+    )
+    assert out == {
+        "fields": {
+            "versions": [{"name": "11.4"}, {"name": "guava"}],
+            "fixVersions": [{"name": "guava"}],
+            "customfield_210441": [{"name": "guava"}],
+        }
+    }

@@ -240,6 +240,7 @@ cubrid-jira update         ISSUE [--summary TEXT] [--description-file PATH]
                            [--affects-version VER ...]
                            [--affects-later-versions | --no-affects-later-versions]
                            [--fix-version VER ...]
+                           [--planned-version VER ...] [--allow-planned-version]
                            [--field FIELD=VALUE ...] [--from {markdown,html,jira}]
                            [--body-format {auto,jira,html}]
 cubrid-jira attachment-upload ISSUE --file PATH [--file PATH ...]
@@ -421,7 +422,7 @@ cubrid-jira assign CBRD-XXXXX --to ""
 `update` edits fields of an existing issue. Give at least one of `--summary`,
 `--description-file`, `--priority`, `--label`, `--component`,
 `--affects-version`, `--affects-later-versions`, `--no-affects-later-versions`,
-`--fix-version`, or `--field`.
+`--fix-version`, `--planned-version` (with `--allow-planned-version`), or `--field`.
 
 ```sh
 cubrid-jira update CBRD-XXXXX --description-file notes.md
@@ -430,11 +431,19 @@ cubrid-jira update CBRD-XXXXX --affects-version guava
 cubrid-jira update CBRD-XXXXX --affects-version 11.3 --affects-later-versions
 cubrid-jira update CBRD-XXXXX --no-affects-later-versions --affects-version "11.4 Patch 7"
 cubrid-jira update CBRD-XXXXX --fix-version guava
+cubrid-jira update CBRD-XXXXX --allow-planned-version --planned-version guava --affects-version guava --fix-version guava
 ```
 
-- `--label`, `--component`, `--affects-version`, and `--fix-version` replace
-  the whole list. To add one value, pass the existing values too. (`11.5`
-  normalizes to `guava` for `--affects-version` only.)
+- `--label`, `--component`, `--affects-version`, `--fix-version`, and
+  `--planned-version` replace the whole list. To add one value, pass the
+  existing values too. (`11.5` normalizes to `guava` for `--affects-version`
+  and `--planned-version`.)
+- `--planned-version` (`customfield_210441`) is blocked on `CBRD` by default
+  unless `--allow-planned-version` is also passed. Reserve `--allow-planned-version`
+  strictly for the narrow post-merge exception where a `huckleberry`-tagged
+  issue merges into `develop` (`guava`), updating `Fix Version/s`,
+  `Affects Version/s` (preserving earlier `10.2..11.4` if present), and
+  `Planned Version(s)` to `guava`.
 - `--affects-later-versions` (`CBRD` only) checks `Affects Later Versions`;
   `--no-affects-later-versions` unchecks it. JIRA's checkbox expansion is
   additive only, so unchecking it does **not** remove versions already in
@@ -481,17 +490,24 @@ cubrid-jira create --project CBRD --type Task --summary "Measure vacuum lag" \
   and system ids through `/rest/api/2/field` on first use and caches the map in
   `<cache_dir>/field-map.json`. Alternate servers use
   `<cache_dir>/<hostname>/field-map.json`.
-- A plain `VALUE` for `versions` (Affects Version/s) or `fixVersions` (Fix
-  Version/s) is sent as `[{"name": VALUE}]`; an empty value clears the field.
-  Prefer `--affects-version` or `--fix-version`.
+- A plain `VALUE` for `versions` (Affects Version/s), `fixVersions` (Fix
+  Version/s), or `customfield_210441` (Planned Version(s)) is sent as
+  `[{"name": VALUE}]`; an empty value clears the field. Prefer
+  `--affects-version`, `--fix-version`, or `--planned-version`.
 - A `VALUE` that starts with `{` or `[` is decoded as JSON. Select,
   multi-select, cascading-select, user, and date fields need JSON. Any other
   value is sent as a plain string, which suits text fields.
 - If two custom fields share a display name, the CLI exits with an error.
   Pass the field id instead.
-- `Planned Version(s)` (`customfield_210441`) is blocked by `create` and `update`
-  per company policy (reserved for triage: `cubrid todo` / `hornetmj`). Use
-  `--affects-version` for `Affects Version/s` (or `--fix-version` on `Check in fix`).
+- `Planned Version(s)` (`customfield_210441`) is strictly blocked by `create`
+  and blocked by default on `update` per company policy (reserved for triage:
+  `cubrid todo` / `hornetmj`). Use `--affects-version` for `Affects Version/s`
+  (or `--fix-version` on `Check in fix`). Only on `update` for the narrow
+  exception where a `huckleberry`-tagged issue merges into `develop` (`guava`)
+  may you pass `--allow-planned-version` alongside `--planned-version` (or an
+  explicit `customfield_210441` `--field`) to promote `Fix Version/s`,
+  `Affects Version/s` (preserving earlier `10.2..11.4` if present), and
+  `Planned Version(s)` to `guava`.
   On `org`, `comment` and `comment-update` also require both assignment scope
   and an AI-authored marker whenever `Planned Version` is mentioned (unless
   `--allow-planned-version-comment` is passed).

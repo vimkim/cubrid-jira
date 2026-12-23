@@ -156,7 +156,9 @@ PLANNED_VERSION_POLICY_ERROR = (
     "Planned Version(s) (customfield_210441) is reserved for triage "
     "(cubrid todo / hornetmj) and must not be set or modified by developers. "
     "Use --affects-version for Affects Version/s instead "
-    "(or --fix-version when resolving via Check in fix)."
+    "(or --fix-version when resolving via Check in fix). "
+    "Only on update for the narrow exception where a huckleberry issue merged "
+    "into develop (guava) may you pass --allow-planned-version."
 )
 PLANNED_VERSION_COMMENT_RE = re.compile(
     r"(?<![A-Za-z])planned\s+version(?:\(s\)|s)?(?![A-Za-z])",
@@ -211,8 +213,8 @@ def validate_planned_version_comment(
 # A workflow validator (not the screen's `required` flag, which is false)
 # rejects this transition with HTTP 400 when the issue has no Fix Version/s.
 FIX_VERSION_REQUIRED_TRANSITIONS = frozenset({"check in fix"})
-# Version-array system fields: `--field` wraps a plain string as [{"name": s}].
-VERSION_ARRAY_FIELDS = frozenset({"versions", "fixVersions"})
+# Version-array fields: `--field` wraps a plain string as [{"name": s}].
+VERSION_ARRAY_FIELDS = frozenset({"versions", "fixVersions", PLANNED_VERSION_FIELD_ID})
 DRY_RUN_TOKEN_PLACEHOLDER = "<extracted-at-runtime>"
 DRY_RUN_ISSUETYPE_PLACEHOLDER = "<resolved-at-runtime>"
 
@@ -272,10 +274,42 @@ def normalize_fix_versions(versions: list[str] | None) -> list[str] | None:
     return normalized
 
 
+def normalize_planned_versions(
+    versions: list[str] | None,
+    *,
+    apply_aliases: bool = True,
+) -> tuple[list[str] | None, list[tuple[str, str]]]:
+    """Normalize ``--planned-version`` inputs and map aliases like ``11.5`` -> ``guava``."""
+    if versions is None:
+        return None, []
+    normalized: list[str] = []
+    remapped: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in versions:
+        cleaned = raw.strip()
+        if not cleaned:
+            raise ValueError("--planned-version must not be empty")
+        mapped = AFFECTS_VERSION_ALIASES.get(cleaned, cleaned) if apply_aliases else cleaned
+        if mapped != cleaned:
+            remapped.append((cleaned, mapped))
+        if mapped not in seen:
+            seen.add(mapped)
+            normalized.append(mapped)
+    return normalized, remapped
+
+
 def _warn_affects_version_aliases(remapped: list[tuple[str, str]]) -> None:
     for src, dst in remapped:
         print(
             f"Note: normalized Affects Version {src!r} -> {dst!r}.",
+            file=sys.stderr,
+        )
+
+
+def _warn_planned_version_aliases(remapped: list[tuple[str, str]]) -> None:
+    for src, dst in remapped:
+        print(
+            f"Note: normalized Planned Version {src!r} -> {dst!r}.",
             file=sys.stderr,
         )
 
@@ -378,11 +412,12 @@ def build_update_payload(
     affects_versions: list[str] | None = None,
     affects_later_versions: bool | None = None,
     fix_versions: list[str] | None = None,
+    planned_versions: list[str] | None = None,
     custom_fields: dict[str, object] | None = None,
 ) -> dict:
-    # labels/components/versions/fixVersions/customfield_214134 use `is not None`
-    # so callers can deliberately pass [] / False to *clear* the field — Jira
-    # treats absent keys and empty lists differently.
+    # labels/components/versions/fixVersions/customfield_210441/customfield_214134
+    # use `is not None` so callers can deliberately pass [] / False to *clear*
+    # the field — Jira treats absent keys and empty lists differently.
     fields: dict = {}
     if summary is not None:
         fields["summary"] = summary
@@ -404,6 +439,8 @@ def build_update_payload(
         fields[AFFECTS_LATER_VERSIONS_FIELD_ID] = []
     if fix_versions is not None:
         fields["fixVersions"] = [{"name": v} for v in fix_versions]
+    if planned_versions is not None:
+        fields[PLANNED_VERSION_FIELD_ID] = [{"name": v} for v in planned_versions]
     if custom_fields:
         for k, v in custom_fields.items():
             fields[k] = v
@@ -765,11 +802,18 @@ def _require_read_credentials_if_needed(args) -> None:
         resolve_credentials(args.server)
 
 
+def _wrap_version_array_value(fid: str, value: object) -> object:
+    if fid in VERSION_ARRAY_FIELDS and isinstance(value, str):
+        return [{"name": value.strip()}] if value.strip() else []
+    return value
+
+
 def _resolve_custom_fields(
     args,
     client: JiraClient,
     *,
     cbrd_policies: bool | None = None,
+    allow_planned_version: bool = False,
 ) -> dict[str, object]:
     """Translate ``--field FIELD=VALUE`` repetitions into a ``customfield_NNN``
     payload subdict.
@@ -782,8 +826,9 @@ def _resolve_custom_fields(
       4. cache miss → one ``GET /rest/api/2/field`` (executes even in
          dry-run, since GET is a read) refreshes the cache, then re-resolves.
 
-    A plain string sent to a version-array system field (``versions``,
-    ``fixVersions``) is wrapped as ``[{"name": VALUE}]`` (``""`` clears it).
+    A plain string sent to a version-array field (``versions``,
+    ``fixVersions``, ``customfield_210441``) is wrapped as
+    ``[{"name": VALUE}]`` (``""`` clears it).
 
     Errors are raised as ``FieldSpecError`` / ``AmbiguousFieldError`` —
     the caller is responsible for translating those to a CLI exit.
@@ -797,6 +842,7 @@ def _resolve_custom_fields(
         if cbrd_policies is None
         else cbrd_policies
     )
+    block_planned = enforce_cbrd and not allow_planned_version
 
     # Decode VALUE per spec: a leading `{` or `[` JSON-parses (so select /
     # cascading-select fields can be passed as {"value": "..."}); anything
@@ -804,7 +850,7 @@ def _resolve_custom_fields(
     parsed: list[tuple[str, object]] = []
     for s in specs:
         name, raw_value = parse_field_spec(s)
-        if enforce_cbrd and (
+        if block_planned and (
             name == PLANNED_VERSION_FIELD_ID
             or name.strip().casefold() in PLANNED_VERSION_FIELD_NAMES
         ):
@@ -813,7 +859,7 @@ def _resolve_custom_fields(
 
     # Fast path: every spec is a raw customfield id; skip the network entirely.
     if all(is_custom_field_id(n) for n, _ in parsed):
-        return {n: v for n, v in parsed}
+        return {n: _wrap_version_array_value(n, v) for n, v in parsed}
 
     map_path = resolve_field_map_path(
         getattr(args, "dir", None), server=args.server,
@@ -839,21 +885,19 @@ def _resolve_custom_fields(
     out: dict[str, object] = {}
     for name, value in parsed:
         if is_custom_field_id(name):
-            out[name] = value
+            out[name] = _wrap_version_array_value(name, value)
             continue
         fid = resolve_name(name, index)
         if fid is None and name in ids:
             fid = name
-        if fid in VERSION_ARRAY_FIELDS and isinstance(value, str):
-            value = [{"name": value.strip()}] if value.strip() else []
         if fid is None:
             raise FieldSpecError(
                 f"unknown JIRA field name {name!r}. "
                 "Open <server>/rest/api/2/field to list available fields, "
                 "or pass the explicit id (e.g. --field customfield_12345=...)."
             )
-        out[fid] = value
-    if enforce_cbrd and PLANNED_VERSION_FIELD_ID in out:
+        out[fid] = _wrap_version_array_value(fid, value)
+    if block_planned and PLANNED_VERSION_FIELD_ID in out:
         raise FieldSpecError(PLANNED_VERSION_POLICY_ERROR)
     return out
 
@@ -2489,9 +2533,32 @@ def cmd_update(args) -> None:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
+    allow_planned_version = bool(getattr(args, "allow_planned_version", False))
+    raw_planned_versions = getattr(args, "planned_versions", None)
+    if (
+        raw_planned_versions is not None
+        and profile.cbrd_policies
+        and not allow_planned_version
+    ):
+        print(f"Error: {PLANNED_VERSION_POLICY_ERROR}", file=sys.stderr)
+        sys.exit(1)
+    try:
+        planned_versions, remapped_planned = normalize_planned_versions(
+            raw_planned_versions, apply_aliases=profile.cbrd_policies
+        )
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    _warn_planned_version_aliases(remapped_planned)
+
     client = _make_client(args)
     try:
-        custom = _resolve_custom_fields(args, client, cbrd_policies=profile.cbrd_policies)
+        custom = _resolve_custom_fields(
+            args,
+            client,
+            cbrd_policies=profile.cbrd_policies,
+            allow_planned_version=allow_planned_version,
+        )
     except (FieldSpecError, AmbiguousFieldError) as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
@@ -2507,6 +2574,10 @@ def cmd_update(args) -> None:
     if fix_versions is not None and "fixVersions" in custom:
         print("Error: --field Fix Version/s conflicts with --fix-version; "
               "set Fix Version/s with --fix-version only.", file=sys.stderr)
+        sys.exit(1)
+    if planned_versions is not None and PLANNED_VERSION_FIELD_ID in custom:
+        print("Error: --field Planned Version(s) conflicts with --planned-version; "
+              "set Planned Version(s) with --planned-version only.", file=sys.stderr)
         sys.exit(1)
 
     project_upper = key.split("-", 1)[0].upper()
@@ -2596,6 +2667,7 @@ def cmd_update(args) -> None:
         affects_versions=affects_versions,
         affects_later_versions=args.affects_later_versions,
         fix_versions=fix_versions,
+        planned_versions=planned_versions,
         custom_fields=custom,
     )
     if is_surgical and not payload["fields"]:
@@ -2624,7 +2696,7 @@ def cmd_update(args) -> None:
             "--description-file / --replace-file / --replace-old / "
             "--summary / --priority / --label / "
             "--component / --affects-version / --affects-later-versions / "
-            "--no-affects-later-versions / --fix-version / --field",
+            "--no-affects-later-versions / --fix-version / --planned-version / --field",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -3293,6 +3365,32 @@ def _add_fix_version_flag(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_planned_version_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--planned-version",
+        action="append",
+        dest="planned_versions",
+        default=None,
+        metavar="VERSION",
+        help=(
+            "Planned Version(s) (customfield_210441) name (e.g. guava). Repeat "
+            "for multiple versions; replaces the whole list and normalizes "
+            "'11.5' to 'guava'. Blocked on CBRD unless --allow-planned-version "
+            "is also passed."
+        ),
+    )
+    p.add_argument(
+        "--allow-planned-version",
+        action="store_true",
+        default=False,
+        help=(
+            "Explicit opt-in allowing update to modify Planned Version(s) "
+            "(customfield_210441). Reserved for the narrow exception where a "
+            "huckleberry-tagged issue merged into develop (guava)."
+        ),
+    )
+
+
 def _add_profile_flag(p: argparse.ArgumentParser, *, default_profile: str | None = None) -> None:
     p.add_argument(
         "--profile",
@@ -3784,6 +3882,7 @@ def _build_parser(
     _add_affects_version_flag(p_update)
     _add_affects_later_versions_flag(p_update, allow_clear=True)
     _add_fix_version_flag(p_update)
+    _add_planned_version_flags(p_update)
     _add_field_flag(p_update)
     _add_body_input_flag(p_update, "--description-file")
     _add_write_globals(p_update, default_server=default_server, default_profile=pinned_profile)

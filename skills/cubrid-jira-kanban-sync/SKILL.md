@@ -32,7 +32,7 @@ Run:
 cubrid-jira-kanban --output json
 ```
 
-Record each active ticket key, current status, issue type, `Planned Version` (read-only metadata; never modify `Planned Version(s)` / `customfield_210441`), `Fix Version/s`, and summary. Keep `Closed` and `Resolved` tickets excluded.
+Record each active ticket key, current status, issue type, `Planned Version` (read-only metadata by default; modify `Planned Version(s)` / `customfield_210441` only under the narrow exception where a `huckleberry`-tagged issue merged into `develop` (`guava`)), `Fix Version/s`, and summary. Keep `Closed` and `Resolved` tickets excluded.
 
 ## 3. Map linked GitHub PRs
 
@@ -114,6 +114,12 @@ Pass `--resolution Fixed` for `Check in fix`. When resolving an issue via `Check
 
 ```bash
 cubrid-jira update "$KEY" --field 'Fix Version/s=[{"name":"guava"}]' --output json
+```
+
+**Narrow `huckleberry` → `guava` exception:** If an issue with `huckleberry` in `Planned Version(s)`, `Affects Version/s`, or `Fix Version/s` merged into `develop` (`guava`), promote all three version fields (`Fix Version/s`, `Affects Version/s`, and `Planned Version(s)`) from `huckleberry` to `guava` (preserving earlier `Affects Version/s` `10.2..11.4` if present) using `--allow-planned-version`:
+
+```bash
+cubrid-jira update "$KEY" --allow-planned-version --planned-version guava --affects-version guava --fix-version guava --output json
 ```
 
 Present three sections to the user:

@@ -2287,6 +2287,152 @@ def test_update_rejects_alias_resolved_to_planned_version_field(
     assert "Planned Version(s)" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("live", [False, True])
+def test_update_rejects_planned_version_flag_without_opt_in(
+    fake_server, tmp_path, monkeypatch, capsys, live
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "update", "CBRD-9",
+            "--planned-version", "guava",
+            *(["--yes"] if live else []),
+        ])
+    assert exc.value.code == 1
+    assert fake_server.requests == []
+    err = capsys.readouterr().err
+    assert "Planned Version(s)" in err
+    assert "--allow-planned-version" in err
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_update_allows_planned_version_flag_with_opt_in(
+    fake_server, tmp_path, monkeypatch, capsys, live
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", status=204, response=b"")
+    main([
+        "update", "CBRD-9",
+        "--allow-planned-version",
+        "--planned-version", "guava",
+        "--output", "json",
+        *(["--yes"] if live else []),
+    ])
+    out = json.loads(capsys.readouterr().out)
+    if live:
+        assert [r.method for r in fake_server.requests] == ["PUT"]
+        assert json.loads(fake_server.requests[0].body) == {
+            "fields": {"customfield_210441": [{"name": "guava"}]},
+        }
+        assert out["issue"] == "CBRD-9"
+    else:
+        assert fake_server.requests == []
+        assert out["dry_run"] is True
+        assert out["requests"][0]["body"] == {
+            "fields": {"customfield_210441": [{"name": "guava"}]},
+        }
+
+
+def test_update_planned_version_normalizes_11_5_to_guava_and_dedups(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    main([
+        "update", "CBRD-9",
+        "--allow-planned-version",
+        "--planned-version", "11.5",
+        "--planned-version", "guava",
+        "--output", "json",
+    ])
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert out["requests"][0]["body"] == {
+        "fields": {"customfield_210441": [{"name": "guava"}]},
+    }
+    assert "normalized Planned Version '11.5' -> 'guava'" in captured.err
+
+
+def test_update_combined_affects_fix_planned_versions_payload(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    fake_server.route("PUT", "/rest/api/2/issue/CBRD-9", status=204, response=b"")
+    main([
+        "update", "CBRD-9",
+        "--allow-planned-version",
+        "--affects-version", "11.4",
+        "--affects-version", "guava",
+        "--fix-version", "guava",
+        "--planned-version", "guava",
+        "--output", "json",
+        "--yes",
+    ])
+    assert [r.method for r in fake_server.requests] == ["PUT"]
+    assert json.loads(fake_server.requests[0].body) == {
+        "fields": {
+            "versions": [{"name": "11.4"}, {"name": "guava"}],
+            "fixVersions": [{"name": "guava"}],
+            "customfield_210441": [{"name": "guava"}],
+        }
+    }
+
+
+@pytest.mark.parametrize("field_spec,expected", [
+    ("customfield_210441=guava", [{"name": "guava"}]),
+    ('customfield_210441=[{"name":"guava"}]', [{"name": "guava"}]),
+    ("Planned Version(s)=guava", [{"name": "guava"}]),
+])
+def test_update_allows_raw_planned_version_field_with_opt_in(
+    fake_server, tmp_path, monkeypatch, capsys, field_spec, expected
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    fake_server.route("GET", "/rest/api/2/field", response=[
+        {"id": "customfield_210441", "name": "Planned Version(s)"},
+    ])
+    main([
+        "update", "CBRD-9",
+        "--allow-planned-version",
+        "--field", field_spec,
+        "--output", "json",
+    ])
+    out = json.loads(capsys.readouterr().out)
+    assert out["dry_run"] is True
+    assert out["requests"][0]["body"] == {
+        "fields": {"customfield_210441": expected},
+    }
+
+
+def test_update_rejects_conflicting_planned_version_flag_and_field(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "update", "CBRD-9",
+            "--allow-planned-version",
+            "--planned-version", "guava",
+            "--field", "customfield_210441=guava",
+        ])
+    assert exc.value.code == 1
+    assert "conflicts with --planned-version" in capsys.readouterr().err
+
+
+def test_create_does_not_accept_planned_version_flags(
+    fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setenv("CUBRID_JIRA_DIR", str(tmp_path))
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "create",
+            "--project", "CBRD",
+            "--type", "Task",
+            "--summary", "still blocked",
+            "--allow-planned-version",
+        ])
+    assert exc.value.code == 2
+    assert fake_server.requests == []
+
+
 def test_format_issue_markdown_renders_planned_version_label():
     rendered = markdown.format_issue_markdown({
         "key": "CBRD-1",

@@ -95,6 +95,13 @@ command once, after a dry run of it.
   a Fix Version/s and the issue has none. Use the version the user gave, or
   `guava` for 11.5/develop work. Pass it with `--fix-version`; on a miss, the
   error lists close matches.
+- **Narrow `huckleberry` → `guava` promotion after merge to `develop`.**
+  `Planned Version(s)` (`customfield_210441`) is strictly blocked on `create`
+  and blocked by default on `update`. Only when an issue tagged/planned for
+  `huckleberry` merges into `develop` (`guava`), promote all three version
+  fields (`Fix Version/s`, `Affects Version/s` preserving earlier `10.2..11.4`
+  if present, and `Planned Version(s)`) to `guava` with
+  `cubrid-jira update KEY --allow-planned-version --planned-version guava --affects-version guava --fix-version guava`.
 
 ## Read efficiently
 
