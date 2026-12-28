@@ -31,7 +31,7 @@ def test_markdown_to_jira_body_sanitizes_and_postprocesses(monkeypatch):
     )
 
     assert captured == {
-        "cmd": ["pandoc", "--from", "markdown-smart", "--to", "jira"],
+        "cmd": ["pandoc", "--from", "markdown-smart-subscript", "--to", "jira"],
         "input": "소개`code`의 값\n\n# Title\n\n- item\n",
         "capture_output": True,
         "text": True,
@@ -474,3 +474,14 @@ def test_markdown_to_jira_body_keeps_mention_shaped_code_and_links_literal():
         "{{\\[\\~code\\]}} [\\~link|http://x]\n\n"
         "{noformat}\n[~fenced]\n{noformat}\n"
     )
+
+
+@pytest.mark.skipif(not PANDOC_HAS_JIRA, reason="pandoc lacks Jira formats")
+def test_markdown_to_jira_body_keeps_tilde_ranges_and_strikeout():
+    jira = markdown.markdown_to_jira_body(
+        "일반 PR **~12~16초** (`-fsyntax-only` ~4초 + ~8~12초) ~~삭제~~ [~vimkim]\n"
+    )
+
+    assert "{~}" not in jira
+    assert "-삭제-" in jira
+    assert "[~vimkim]" in jira

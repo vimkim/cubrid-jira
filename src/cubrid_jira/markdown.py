@@ -426,11 +426,13 @@ def normalize_jira_code_languages(text: str) -> str:
     return "".join(result)
 
 
-# Pandoc's Markdown reader enables ``smart`` by default, which turns ``--``
-# into an en dash, ``---`` into an em dash, ``...`` into an ellipsis, and
-# straight quotes into curly ones. Issue text quotes CLI flags and commands
-# (``cub_commdb --shutdown-reviving-server``), so keep punctuation literal.
-MARKDOWN_READER = "markdown-smart"
+# Pandoc's Markdown reader enables ``smart`` and ``subscript`` by default:
+# - ``smart`` turns ``--`` into an en dash, ``---`` into an em dash, ``...`` into
+#   an ellipsis, and straight quotes into curly ones (breaking quoted CLI flags
+#   like ``cub_commdb --shutdown-reviving-server``).
+# - ``subscript`` turns Korean approximation/range tokens like ``~12~16초`` into
+#   ``{~}12{~}16초`` in Jira wiki (``~~strikeout~~`` stays enabled separately).
+MARKDOWN_READER = "markdown-smart-subscript"
 
 
 def md_to_jira(md_text: str) -> str:

@@ -471,3 +471,28 @@ def test_markdown_to_jira_body_spaces_code_spans_with_braces():
         jira_body = markdown_to_jira_body(md)
         assert jira_body.endswith(" 로\n"), jira_body
         check_inline_markup(jira_body)
+
+
+def test_find_markup_contacts_detects_forced_subscript_artifacts():
+    from cubrid_jira.spacing import InlineMarkupError, check_inline_markup
+
+    text = "일반 PR *{~}12{~}16초* 범위"
+    contacts = find_markup_contacts(text)
+    assert [(c.line, c.column, c.marker) for c in contacts] == [(1, 8, "{~}")]
+    with pytest.raises(InlineMarkupError):
+        check_inline_markup(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"{{\{\~\}12\{\~\}}}",
+        "{code}\n{~}12{~}16초\n{code}",
+        "{noformat}\n{~}12{~}16초\n{noformat}",
+        "```\n{~}12{~}16초\n```",
+        r"\{~}12\{~}16초",
+        r"{~}12\{~}16초",
+    ],
+)
+def test_find_markup_contacts_ignores_subscript_in_code_or_escaped(text):
+    assert find_markup_contacts(text) == []

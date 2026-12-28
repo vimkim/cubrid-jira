@@ -252,11 +252,14 @@ def normalize_jira_inline_spacing(text: str, *, emphasis: bool = True) -> str:
 # Jira closes a span at the first "}}" and opens it at the last "{{", so a "}}"
 # that follows a "}" and a "{{" that precedes a "{" are literal braces.
 CONTACT_RE = re.compile(r"(?<!\})\}\}(?=[^\W_])|(?<=[^\W_])\{\{(?!\{)")
+# Pandoc (with +subscript) emits {~}text{~} for intra-word ~...~ pairs such as
+# "~12~16초", which Jira renders awkwardly as subscript or literal braces.
+SUBSCRIPT_ARTIFACT_RE = re.compile(r"\{~\}[^~\n]+\{~\}")
 
 
 @dataclass(frozen=True)
 class MarkupContact:
-    """A ``{{``/``}}`` marker touching a letter or digit, which Jira renders literally."""
+    """A ``{{``/``}}`` marker touching a letter or digit, or broken ``{~}`` subscript."""
 
     line: int
     column: int
@@ -265,9 +268,11 @@ class MarkupContact:
 
 
 def find_markup_contacts(text: str) -> list[MarkupContact]:
-    """Return every ``}}`` followed by a letter or digit and every ``{{`` after one.
+    """Return inline markup defects outside code/noformat and fenced blocks.
 
-    Lines and columns are 1-based; code/noformat and fenced blocks are skipped.
+    Detects ``}}`` followed by a letter or digit, ``{{`` after one, and
+    unescaped ``{~}...{~}`` subscript artifacts outside inline ``{{...}}`` spans.
+    Lines and columns are 1-based.
     """
     contacts: list[MarkupContact] = []
     for number, content, _, spans in _prose_spans(text):
@@ -281,11 +286,24 @@ def find_markup_contacts(text: str) -> list[MarkupContact]:
                     contacts.append(
                         MarkupContact(number, match.start() + 1, marker, content)
                     )
+            masked_slice = CODE_SPAN_RE.sub(
+                lambda m: CODE_MASK * len(m.group()), content[start:end]
+            )
+            for match in SUBSCRIPT_ARTIFACT_RE.finditer(masked_slice):
+                col_idx = start + match.start()
+                close_idx = start + match.end() - 3
+                if not _is_escaped(content, col_idx) and not _is_escaped(
+                    content, close_idx
+                ):
+                    contacts.append(
+                        MarkupContact(number, col_idx + 1, "{~}", content)
+                    )
+    contacts.sort(key=lambda c: (c.line, c.column))
     return contacts
 
 
 class InlineMarkupError(ValueError):
-    """A Jira body still has ``{{``/``}}`` touching a letter or digit."""
+    """A Jira body still has ``{{``/``}}`` touching a letter or digit or ``{~}`` artifacts."""
 
     def __init__(self, contacts: list[MarkupContact]):
         self.contacts = contacts

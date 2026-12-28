@@ -105,6 +105,34 @@ def test_lint_missing_file_is_an_error(tmp_path, capsys):
     assert "nope.md" in capsys.readouterr().err
 
 
+def test_lint_rejects_jira_subscript_artifact(tmp_path, capsys):
+    body = tmp_path / "broken.jira"
+    body.write_text("일반 PR *{~}12{~}16초*\n")
+
+    with pytest.raises(SystemExit) as exc:
+        main(["lint", str(body), "--from", "jira"])
+
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "line 1, col 8:" in out
+
+
+def test_lint_markdown_tilde_range_passes(tmp_path, capsys):
+    from conftest import PANDOC_HAS_JIRA
+
+    if not PANDOC_HAS_JIRA:
+        pytest.skip("pandoc lacks Jira formats")
+
+    body = tmp_path / "range.md"
+    body.write_text("일반 PR **~12~16초** (`-fsyntax-only` ~4초 + ~8~12초)\n")
+
+    with pytest.raises(SystemExit) as exc:
+        main(["lint", str(body)])
+
+    assert exc.value.code == 0
+    assert "ok" in capsys.readouterr().out
+
+
 # ---- issue targets --------------------------------------------------------- #
 
 def test_lint_issue_reports_broken_comment(fake_server, capsys):

@@ -768,12 +768,21 @@ def _read_and_render_jira_body(
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
     except InlineMarkupError as e:
-        print(
-            "Error: Jira markup still touches a letter or digit after the spacing "
-            f"fix:\n{e}\nRefusing to send. Add a space next to the marker in "
-            f"{body_file}, and report the case as a spacing-fix bug.",
-            file=sys.stderr,
-        )
+        if any(c.marker == "{~}" for c in e.contacts):
+            print(
+                "Error: Jira markup contains invalid/broken inline markup "
+                "(e.g. '{~}' subscript artifacts or unspaced '{{'/'}}'):\n"
+                f"{e}\nRefusing to send. Replace '~' ranges like '~12~16' or "
+                f"add spaces next to markers in {body_file}.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "Error: Jira markup still touches a letter or digit after the spacing "
+                f"fix:\n{e}\nRefusing to send. Add a space next to the marker in "
+                f"{body_file}, and report the case as a spacing-fix bug.",
+                file=sys.stderr,
+            )
         sys.exit(1)
 
 
