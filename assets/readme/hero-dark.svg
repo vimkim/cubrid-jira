@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="hero-dark-title hero-dark-desc">
+  <title id="hero-dark-title">cubrid-jira: CUBRID JIRA Command Line</title>
+  <desc id="hero-dark-desc">Read CUBRID JIRA issues as Markdown and preview every write as a dry run until you add --yes. Shows real search and comment dry-run output.</desc>
+
+  <rect x="1" y="1" width="1198" height="318" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <rect x="44" y="42" width="4" height="236" rx="2" fill="#2dd4bf"/>
+
+  <text x="68" y="76" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="600" letter-spacing="1.2" fill="#8b949e">CUBRID JIRA · COMMAND LINE</text>
+  <text x="68" y="138" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI Variable&quot;, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, &quot;Liberation Sans&quot;, &quot;Malgun Gothic&quot;, sans-serif" font-size="52" font-weight="700" fill="#f0f6fc">cubrid-jira</text>
+  <text x="68" y="182" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI Variable&quot;, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, &quot;Liberation Sans&quot;, &quot;Malgun Gothic&quot;, sans-serif" font-size="22" font-weight="400" fill="#c9d1d9">Read issues as Markdown.</text>
+  <text x="68" y="212" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI Variable&quot;, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, &quot;Liberation Sans&quot;, &quot;Malgun Gothic&quot;, sans-serif" font-size="22" font-weight="400" fill="#c9d1d9">Preview every write before --yes.</text>
+  <text x="68" y="264" xml:space="preserve" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="500" fill="#8b949e">jira.cubrid.org  |  jira.cubrid.com</text>
+
+  <rect x="604" y="34" width="556" height="252" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <line x1="604" y1="78" x2="1160" y2="78" stroke="#30363d" stroke-width="1"/>
+  <text x="628" y="62" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="500" fill="#8b949e">$ cubrid-jira</text>
+  <rect x="1024" y="42" width="116" height="28" rx="6" fill="#0d1117" stroke="#2dd4bf" stroke-width="1"/>
+  <text x="1082" y="62" text-anchor="middle" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="600" fill="#2dd4bf">DRY RUN</text>
+
+  <text x="628" y="114" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="600" fill="#f0f6fc">$ search CBRD-27984 --no-recurse</text>
+  <text x="628" y="146" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="400" fill="#c9d1d9"># [CBRD-27984] Zero-length BIT/VARBIT</text>
+  <text x="628" y="176" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="400" fill="#8b949e">| Status | Open | Priority | Minor |</text>
+
+  <line x1="628" y1="198" x2="1136" y2="198" stroke="#30363d" stroke-width="1"/>
+
+  <text x="628" y="230" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="600" fill="#f0f6fc">$ comment CBRD-27984 --body-file note.md</text>
+  <text x="628" y="262" font-family="ui-monospace, &quot;Cascadia Mono&quot;, &quot;Cascadia Code&quot;, Consolas, &quot;SF Mono&quot;, SFMono-Regular, Menlo, &quot;Liberation Mono&quot;, &quot;DejaVu Sans Mono&quot;, &quot;Malgun Gothic&quot;, monospace" font-size="18" font-weight="500" fill="#2dd4bf"># no request sent (add --yes to send)</text>
+</svg>

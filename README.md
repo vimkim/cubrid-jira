@@ -1,52 +1,37 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="cubrid-jira. Read CUBRID JIRA issues as Markdown and preview every change as a dry run until you add --yes. A terminal shows cubrid-jira search printing issue CBRD-27984 and cubrid-jira comment printing a dry-run plan.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/readme/hero-light.svg">
+    <img src="./assets/readme/hero-light.svg" width="100%" alt="cubrid-jira: read CUBRID JIRA issues as Markdown and preview every write before adding --yes">
+  </picture>
 </p>
+
+<p align="center"><strong>English</strong> · <a href="./README.ko.md">한국어</a></p>
+
+`cubrid-jira` is a command-line client for CUBRID's JIRA Server at `jira.cubrid.org`, and for `jira.cubrid.com` when selected. It prints issues as Markdown for humans, scripts, or AI agents, and previews every write as a dry run until you add `--yes`.
+
+## How it works
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="docs/commands.md">Commands</a> ·
-  <a href="docs/agent-guide.md">Agent guide</a> ·
-  <a href="#documentation">Docs</a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/how-it-works-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/readme/how-it-works-light.svg">
+    <img src="./assets/readme/how-it-works-light.svg" width="100%" alt="Workflow diagram showing CLI entry, profile and auth resolution, pandoc conversion with markup guards, dry-run gate, and fail-closed HTTP handling">
+  </picture>
 </p>
 
-`cubrid-jira` is a command-line client for CUBRID's JIRA Server at
-`jira.cubrid.org`, and for `jira.cubrid.com` when you ask for it. It prints
-issues as Markdown that you, a script, or an AI agent can read. Every write
-prints the exact requests it would send and sends nothing until you add
-`--yes`.
+Each invocation resolves the target server profile (`org` or `com`) and reads credentials from environment variables or `~/.netrc` when required. For writes, `pandoc` converts Markdown to Jira wiki markup (`.org`) or JEditor HTML (`.com`), the inline markup guard rejects broken `{{ }}` or `{~}` spans on `.org`, and `JiraClient` prints a masked request plan without sending a mutation unless you pass `--yes`. Live requests fail closed on redirects and exit with code 2 on the first HTTP 401 without retrying so the server does not lock the account behind a CAPTCHA.
 
-## What it does
+## Quickstart
 
-| You want to | Run |
-|---|---|
-| Read an issue as Markdown | `cubrid-jira search CBRD-27984` or `cubrid-jira-com search RND-2534` |
-| List issues that match a JQL query | `cubrid-jira jql "project = CBRD AND status = Open"` |
-| List, download, or upload attachments | `cubrid-jira attachment CBRD-27984 --list` or `cubrid-jira-com attachment-upload RND-XXXXX --file diagram.png` |
-| See your open tickets by status (`.org`) | `cubrid-jira-kanban` |
-| Create, comment, link, assign, update, or transition | `cubrid-jira create`, `comment`, `link`, `assign`, `update`, `transition` |
-| Delete a link between two issues | `cubrid-jira unlink CBRD-XXXXX --to CBRD-YYYYY --type Relates` |
-| Move a sub-task to another parent | `cubrid-jira reparent CBRD-XXXXX --to CBRD-YYYYY` |
-| Find `{{code}}` markup that touches a letter or digit | `cubrid-jira lint CBRD-27984` or `cubrid-jira lint report.md` |
-
-Each command and flag is described in the [command reference](docs/commands.md).
-
-## Install
-
-You need Python 3.14 or later and [pandoc](https://pandoc.org/) with the `jira`
-format. Use pandoc 2.19 or later. Install the CLI with
-[uv](https://github.com/astral-sh/uv):
+Install Python 3.14 or later, [pandoc](https://pandoc.org/) 2.19 or later (with the `jira` format), and [uv](https://github.com/astral-sh/uv). `pipx install` works too.
 
 ```sh
 uv tool install git+https://github.com/vimkim/cubrid-jira.git
+cubrid-jira search CBRD-27984 --no-recurse
 ```
 
-`pipx install` works too. [Set up cubrid-jira](docs/setup.md) covers pandoc
-versions, credentials, the second server, and where files go.
-
-## Quick start
-
-**1. Read an issue.** Reads need no account for public projects.
+Reads need no account for public projects on `jira.cubrid.org`. In a local checkout, run `just --choose` to pick from the project recipes.
 
 ```console
 $ cubrid-jira search CBRD-27984 --no-recurse
@@ -64,10 +49,7 @@ $ cubrid-jira search CBRD-27984 --no-recurse
 ...
 ```
 
-The Markdown goes to stdout and progress goes to stderr, so you can pipe the
-result or save it.
-
-**2. Query issues as JSON.**
+Markdown goes to stdout and progress goes to stderr, so you can pipe or save the output. To query issues as JSON:
 
 ```console
 $ cubrid-jira jql 'project = CBRD AND component = "Broker/CAS" ORDER BY created DESC' \
@@ -77,7 +59,7 @@ CBRD-27863  CAS login fetches the INFORMATION_SCHEMA user from the server every 
 CBRD-27786  prepare 의미 오류의 실행 시점 지연(unprepared fallback)을 바인딩 값이 있어야 컴파일되는 문장으로 한정
 ```
 
-**3. Preview a change.** Writes need credentials, even for a preview.
+Writes require credentials, even for a dry-run preview:
 
 ```sh
 export CUBRID_JIRA_USER=your-jira-username
@@ -98,76 +80,58 @@ Body:
 }
 ```
 
-The CLI converted the Markdown to Jira wiki markup and stopped there.
-
-**4. Send it.** Run the same command with `--yes`, against an issue you mean
-to change:
+Add `--yes` when you want to send the request to an issue you intend to modify:
 
 ```sh
 cubrid-jira comment CBRD-XXXXX --body-file note.md --yes
 ```
 
-## Why it is safe to hand to an agent
+## What it does
 
-- **Writes are dry runs by default.** Without `--yes`, every write prints its
-  method, URL, masked headers, and body. `--output json` turns that plan into
-  one JSON object that a script can check.
-- **A failed login stops the command.** JIRA Server locks an account behind a
-  CAPTCHA after a few failed logins. `cubrid-jira` exits with code 2 on the
-  first HTTP 401 and never retries.
-- **Results and noise stay apart.** stdout carries only the result. Progress
-  and errors go to stderr. Exit codes 2, 3, 4, 5, and 6 stand for HTTP 401
-  (or usage error), 403, 404, 400, and CAS `updated` conflicts.
-- **Partial failures say how to finish.** If `create` makes the issue but a
-  link request fails, stderr prints the new key and the exact `link` command
-  that completes the job.
-- **It works where the REST API fails silently.** On `jira.cubrid.org`, setting
-  a sub-task's parent through REST returns success and changes nothing.
-  `reparent` drives the web UI's Convert wizard instead.
-- **Markdown survives the trip.** pandoc converts each body to Jira wiki
-  markup. The CLI also fixes spacing where a letter or digit touches `{{ }}`
-  (or Hangul touches bold or emphasis) and refuses a body whose `{{ }}` markers
-  still touch one, keeps code that contains `{code}` intact, and rejects
-  Markdown tables whose columns could shift.
+| You want to | Run |
+|---|---|
+| Read an issue as Markdown | `cubrid-jira search CBRD-27984` or `cubrid-jira-com search RND-2534` |
+| List issues that match a JQL query | `cubrid-jira jql "project = CBRD AND status = Open"` |
+| List, download, or upload attachments | `cubrid-jira attachment CBRD-27984 --list` or `cubrid-jira-com attachment-upload RND-XXXXX --file diagram.png` |
+| See your open tickets by status (`.org`) | `cubrid-jira-kanban` |
+| Create, comment, link, assign, update, or transition | `cubrid-jira create`, `comment`, `link`, `assign`, `update`, `transition` |
+| Delete a link between two issues | `cubrid-jira unlink CBRD-XXXXX --to CBRD-YYYYY --type Relates` |
+| Move a sub-task to another parent | `cubrid-jira reparent CBRD-XXXXX --to CBRD-YYYYY` |
+| Find `{{code}}` markup that touches a letter or digit | `cubrid-jira lint CBRD-27984` or `cubrid-jira lint report.md` |
 
-Exit codes and JSON shapes are listed in
-[Output and exit codes](docs/output-and-exit-codes.md).
+Each command and flag is documented in the [command reference](docs/commands.md). [Set up cubrid-jira](docs/setup.md) covers pandoc versions, credentials, the second server, and cache locations.
 
-## Use it from an AI agent
+## Safety defaults
 
-Install the [`cubrid-jira` agent skill](https://github.com/vimkim/my-cubrid-skills/tree/main/cubrid-jira)
-from [my-cubrid-skills](https://github.com/vimkim/my-cubrid-skills). It teaches
-an agent to read an issue by key and to publish a reviewed Markdown file as an
-issue description, with a dry run first. The publish step runs a link checker
-from the `cubrid-common` skill, so install both:
+- **Dry run by default:** Without `--yes`, every write prints its HTTP method, URL, masked headers, and body. Add `--output json` to inspect the plan as a single JSON object.
+- **No retry on HTTP 401:** JIRA Server locks accounts behind a CAPTCHA after repeated failed logins. `cubrid-jira` exits with code 2 on the first HTTP 401 and never retries.
+- **Clean stream separation and exit codes:** stdout carries only the result while progress and errors go to stderr. Exit codes 2, 3, 4, 5, and 6 map to HTTP 401 (or usage error), 403, 404, 400, and CAS `updated` conflicts.
+- **Actionable partial failures:** If `create` makes an issue but a follow-up link fails, stderr prints the new key and the exact `link` command to finish the job.
+- **Web wizard fallback for sub-task reparenting:** On `jira.cubrid.org`, setting a sub-task's parent through REST returns success without changing it. `reparent` drives the web UI's Convert wizard instead.
+- **Inline markup protection:** `pandoc` converts each body to Jira wiki markup. The CLI adjusts spacing where a letter or digit touches `{{ }}` (or Hangul touches bold/emphasis), refuses bodies whose `{{ }}` markers still touch one or contain `{~}` subscript artifacts, preserves literal `{code}` blocks, and rejects simple Markdown tables whose columns could shift.
 
-```sh
-npx skills add vimkim/my-cubrid-skills --skill cubrid-jira cubrid-common
-```
-
-To drive the CLI from your own agent instructions, point the agent at the
-[agent guide](docs/agent-guide.md). It holds the contract: the `--yes` gate,
-the 401 rule, the output streams, and what to do for each exit code.
+Exit codes and JSON shapes are listed in [Output and exit codes](docs/output-and-exit-codes.md).
 
 ## Two JIRA servers
 
-`jira.cubrid.org` is the default (`cubrid-jira` or `cubrid-jira-org`) and hosts
-`CBRD`. `RND` issues live on `jira.cubrid.com` (JEditor HTML), which you can
-select with the dedicated `cubrid-jira-com` entry point or `--server`:
+`jira.cubrid.org` (HTTPS) is the default (`cubrid-jira` or `cubrid-jira-org`) and hosts `CBRD`. `RND` issues live on `jira.cubrid.com` (HTTP, JEditor HTML), selected with `cubrid-jira-com` or `--server`:
 
 ```sh
 cubrid-jira-com search RND-2534 --no-recurse
 cubrid-jira search RND-2534 --server http://jira.cubrid.com
 ```
 
-`RND` issues are not visible without an account, so `jira.cubrid.com` needs its
-own credentials (`CUBRID_JIRA_COM_USER` / `CUBRID_JIRA_COM_PASSWORD`, or a
-`jira.cubrid.com` entry in `~/.netrc`; global `CUBRID_JIRA_*` env vars are
-ignored for `.com` by default). It serves only plain HTTP, so credentials travel
-unencrypted. `cubrid-jira-com` also validates `create` against cached
-`createmeta`, supports surgical HTML replacements (`update --replace-file` +
-`--expected-updated`), and supports `attachment-upload`. See
-[Pick the server](docs/setup.md#pick-the-server).
+`RND` issues require an account on `jira.cubrid.com`, so set `CUBRID_JIRA_COM_USER` and `CUBRID_JIRA_COM_PASSWORD` (or add a `jira.cubrid.com` entry to `~/.netrc`; global `CUBRID_JIRA_*` variables are ignored for `.com` by default). Note that `jira.cubrid.com` serves plain HTTP, so credentials travel unencrypted. `cubrid-jira-com` also validates `create` against cached `createmeta`, supports surgical HTML replacements (`update --replace-file` with `--expected-updated`), and supports `attachment-upload`. See [Pick the server](docs/setup.md#pick-the-server).
+
+## AI agent integration
+
+Install the [`cubrid-jira` agent skill](https://github.com/vimkim/my-cubrid-skills/tree/main/cubrid-jira) from [my-cubrid-skills](https://github.com/vimkim/my-cubrid-skills). It teaches an agent to read an issue by key and publish a reviewed Markdown file with a dry run first. The publish step runs a link checker from `cubrid-common`, so install both:
+
+```sh
+npx skills add vimkim/my-cubrid-skills --skill cubrid-jira cubrid-common
+```
+
+To drive the CLI from custom agent instructions, point the agent at the [agent guide](docs/agent-guide.md). It specifies the `--yes` gate, the 401 rule, stream separation, and exit code handling.
 
 ## Documentation
 
@@ -180,7 +144,7 @@ unencrypted. `cubrid-jira-com` also validates `create` against cached
 | [Agent guide](docs/agent-guide.md) | Run `cubrid-jira` from an AI agent safely. |
 | [Development](docs/development.md) | Run the tests, use the `just` recipes, and find the background notes. |
 
-## Development
+## Development and license
 
 ```sh
 git clone https://github.com/vimkim/cubrid-jira.git
@@ -189,7 +153,6 @@ uv sync --dev
 uv run pytest
 ```
 
-[`CLAUDE.md`](CLAUDE.md) holds the module layout and the rules for changing the
-code. [Development](docs/development.md) lists the `just` recipes and the
-design notes. File bugs and feature requests in
-[GitHub Issues](https://github.com/vimkim/cubrid-jira/issues).
+[`CLAUDE.md`](CLAUDE.md) describes the module layout and change rules. [Development](docs/development.md) lists the `just` recipes and design notes. File bugs and feature requests in [GitHub Issues](https://github.com/vimkim/cubrid-jira/issues).
+
+No `LICENSE` file is included in this repository.

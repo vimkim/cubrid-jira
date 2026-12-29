@@ -1,0 +1,151 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "How cubrid-jira works",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": "how-it-works.html",
+    "repository": {
+      "url": "https://github.com/vimkim/cubrid-jira.git",
+      "provider": "github",
+      "revision": "458e24cea1393771101f5e773ed7283ba4c4d70e"
+    },
+    "legend": {
+      "entries": {
+        "frontend": { "label": "CLI entry" },
+        "backend": { "label": "Profile & converter" },
+        "security": { "label": "Safety guard" },
+        "external": { "label": "JIRA server" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "entry", "label": "CLI & Auth" },
+    { "id": "pipeline", "label": "Conversion & Transport" },
+    { "id": "guards", "label": "Guards & Failures", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "intake", "label": "1. Parse & Resolve", "fromCol": 0, "toCol": 1 },
+    { "id": "convert", "label": "2. Convert & Gate", "fromCol": 2, "toCol": 3, "variant": "emphasis" },
+    { "id": "execute", "label": "3. Execute & Output", "fromCol": 4, "toCol": 4, "variant": "dashed" }
+  ],
+  "mainPath": [
+    "cli_entry",
+    "auth_resolve",
+    "body_convert",
+    "dry_run_gate",
+    "jira_server"
+  ],
+  "nodes": [
+    {
+      "id": "cli_entry",
+      "lane": "entry",
+      "col": 0,
+      "type": "frontend",
+      "label": "CLI Entry",
+      "sublabel": "org | com | kanban",
+      "sources": [
+        { "path": "src/cubrid_jira/cli.py", "line": 677, "end_line": 686 },
+        { "path": "src/cubrid_jira/profiles.py", "line": 48, "end_line": 107 }
+      ]
+    },
+    {
+      "id": "auth_resolve",
+      "lane": "entry",
+      "col": 1,
+      "type": "backend",
+      "label": "Profile & Auth",
+      "sublabel": "env or ~/.netrc",
+      "sources": [
+        { "path": "src/cubrid_jira/auth.py", "line": 49, "end_line": 85 },
+        { "path": "src/cubrid_jira/profiles.py", "line": 128, "end_line": 161 }
+      ]
+    },
+    {
+      "id": "body_convert",
+      "lane": "pipeline",
+      "col": 2,
+      "type": "backend",
+      "label": "Body Converter",
+      "sublabel": "pandoc wiki or HTML",
+      "sources": [
+        { "path": "src/cubrid_jira/markdown.py", "line": 530, "end_line": 551 },
+        { "path": "src/cubrid_jira/jeditor.py", "line": 179, "end_line": 210 }
+      ]
+    },
+    {
+      "id": "dry_run_gate",
+      "lane": "pipeline",
+      "col": 3,
+      "type": "security",
+      "label": "Dry-Run Gate",
+      "sublabel": "plan unless --yes",
+      "sources": [
+        { "path": "src/cubrid_jira/cli.py", "line": 677, "end_line": 682 },
+        { "path": "src/cubrid_jira/http.py", "line": 324, "end_line": 332 }
+      ]
+    },
+    {
+      "id": "jira_server",
+      "lane": "pipeline",
+      "col": 4,
+      "type": "external",
+      "label": "JIRA Server",
+      "sublabel": "REST + JSON / Markdown",
+      "sources": [
+        { "path": "src/cubrid_jira/http.py", "line": 334, "end_line": 369 },
+        { "path": "src/cubrid_jira/http.py", "line": 485, "end_line": 507 }
+      ]
+    },
+    {
+      "id": "markup_guard",
+      "lane": "guards",
+      "col": 2,
+      "type": "security",
+      "label": "Markup Guard",
+      "sublabel": "reject {{ }} or {~}",
+      "sources": [
+        { "path": "src/cubrid_jira/spacing.py", "line": 270, "end_line": 324 },
+        { "path": "src/cubrid_jira/cli.py", "line": 766, "end_line": 786 }
+      ]
+    },
+    {
+      "id": "http_fail",
+      "lane": "guards",
+      "col": 4,
+      "type": "security",
+      "label": "Fail-Closed Exit",
+      "sublabel": "401 exit 2, no retry",
+      "sources": [
+        { "path": "src/cubrid_jira/http.py", "line": 537, "end_line": 576 }
+      ]
+    }
+  ],
+  "edges": [
+    { "id": "cli-to-auth", "from": "cli_entry", "to": "auth_resolve", "label": "resolve server", "variant": "default" },
+    { "id": "auth-to-convert", "from": "auth_resolve", "to": "body_convert", "label": "write body", "variant": "emphasis" },
+    { "id": "convert-to-guard", "from": "body_convert", "to": "markup_guard", "label": "bad marker", "variant": "security", "role": "error" },
+    { "id": "convert-to-gate", "from": "body_convert", "to": "dry_run_gate", "label": "wiki or HTML", "variant": "emphasis" },
+    { "id": "gate-to-jira", "from": "dry_run_gate", "to": "jira_server", "label": "--yes live write", "variant": "emphasis" },
+    { "id": "jira-to-fail", "from": "jira_server", "to": "http_fail", "label": "401 / 3xx / 4xx", "variant": "security", "role": "error" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Dual Server Profiles",
+      "items": [
+        "jira.cubrid.org (HTTPS): Jira wiki, anon read, CBRD policies",
+        "jira.cubrid.com (HTTP): JEditor HTML, requires own credentials"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Agent Safety Guards",
+      "items": [
+        "Mutations print masked request plan until --yes is passed",
+        "HTTP 401 exits 2 immediately without retry to avoid CAPTCHA"
+      ]
+    }
+  ]
+}
